@@ -308,11 +308,11 @@ function geenVlak(vak, gekozen) {
 
 function termen(params) {
   const gekozen = [];
-  for (const deel of String(params.bestemming || TERMS.join(",")).split(/[,+]/)) {
+  for (const deel of String(params.bestemming || "").split(/[,+]/)) {
     const woord = deel.trim().toLowerCase();
     if (TERMS.includes(woord) && !gekozen.includes(woord)) gekozen.push(woord);
   }
-  return gekozen.length ? gekozen : [...TERMS];
+  return gekozen;
 }
 
 function pastBij(naam, gekozen) {
@@ -757,6 +757,7 @@ async function adressen(vlakLijst, vak) {
 
 export async function zoek(params) {
   const gekozen = termen(params);
+  if (!gekozen.length) return { fout: "Kies minstens één zoekterm." };
   const page = Math.max(1, Number.parseInt(params.page || "1", 10) || 1);
   const [vak, fout] = await gebied(params);
   if (fout) return { fout };

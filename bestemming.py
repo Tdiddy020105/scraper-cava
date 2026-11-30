@@ -368,13 +368,13 @@ def geen_vlak(vak: dict, gekozen: list[str]) -> bool:
 
 
 def termen(params: dict) -> list[str]:
-    ruw = params.get("bestemming") or ",".join(TERMS)
+    ruw = params.get("bestemming") or ""
     gekozen = []
     for deel in re.split(r"[,+]", ruw):
         woord = deel.strip().casefold()
         if woord in TERMS and woord not in gekozen:
             gekozen.append(woord)
-    return gekozen or list(TERMS)
+    return gekozen
 
 
 def past_bij(naam: str, gekozen: list[str]) -> bool:
@@ -843,6 +843,8 @@ def adressen(vlak_lijst: list[dict], vak: dict, gekozen: list[str]) -> tuple[lis
 
 def zoek(params: dict) -> dict:
     gekozen = termen(params)
+    if not gekozen:
+        return {"fout": "Kies minstens één zoekterm."}
     try:
         page = max(1, int(params.get("page", "1")))
     except ValueError:
