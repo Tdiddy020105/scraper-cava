@@ -355,7 +355,7 @@ def plan_hoort(plan_id: str, codes: set[str]) -> bool:
 
 def geen_vlak(vak: dict, gekozen: list[str]) -> bool:
     kamer = {
-        "kamerverhuur", "kamerbewoning", "kamergewijze-bewoning",
+        "kamerverhuur-longstay", "kamerverhuur", "kamerbewoning", "kamergewijze-bewoning",
         "onzelfstandige-bewoning", "onzelfstandige-woonruimte",
         "huisvesting-meerdere-huishoudens", "huisvesting-arbeidsmigranten",
         "huisvesting-internationale-werknemers",

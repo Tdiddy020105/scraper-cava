@@ -296,7 +296,7 @@ function planHoort(planId, codes) {
 
 function geenVlak(vak, gekozen) {
   const kamer = new Set([
-    "kamerverhuur", "kamerbewoning", "kamergewijze-bewoning",
+    "kamerverhuur-longstay", "kamerverhuur", "kamerbewoning", "kamergewijze-bewoning",
     "onzelfstandige-bewoning", "onzelfstandige-woonruimte",
     "huisvesting-meerdere-huishoudens", "huisvesting-arbeidsmigranten",
     "huisvesting-internationale-werknemers",
