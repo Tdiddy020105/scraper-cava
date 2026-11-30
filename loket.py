@@ -27,14 +27,14 @@ TERMEN = (
     {"value": "onzelfstandige-bewoning", "label": "Onzelfstandige bewoning", "match": ("onzelfstandige bewoning", "onzelfstandig"), "index": ("kamerbewoning", "kamerverhuur")},
     {"value": "onzelfstandige-woonruimte", "label": "Onzelfstandige woonruimte", "match": ("onzelfstandige woonruimte", "onzelfstandig"), "index": ("kamerbewoning", "kamerverhuur")},
     {"value": "huisvesting-meerdere-huishoudens", "label": "Huisvesting van meerdere huishoudens", "match": ("meerdere huishoudens", "woningsplitsing"), "index": ("kamerbewoning", "kamerverhuur")},
-    {"value": "logies-shortstay", "label": "Logies – shortstay", "match": ("logies – shortstay", "logies-shortstay", "shortstay", "short stay"), "index": ("logies", "hotel")},
-    {"value": "logies", "label": "Logies", "match": ("logies",), "index": ("logies",)},
-    {"value": "logiesverstrekkend-bedrijf", "label": "Logiesverstrekkend bedrijf", "match": ("logiesverstrekkend",), "index": ("logies",)},
-    {"value": "bedrijfsmatig-nachtverblijf", "label": "Bedrijfsmatig nachtverblijf", "match": ("bedrijfsmatig nachtverblijf", "nachtverblijf"), "index": ("logies", "hotel")},
-    {"value": "zakelijk-nachtverblijf", "label": "Zakelijk nachtverblijf", "match": ("zakelijk nachtverblijf", "nachtverblijf"), "index": ("logies", "hotel")},
-    {"value": "hotel", "label": "Hotel", "match": ("hotel", "slaapplaats"), "index": ("hotel",)},
-    {"value": "pension", "label": "Pension", "match": ("pension",), "index": ("logies", "hotel")},
-    {"value": "shortstay", "label": "Shortstay", "match": ("shortstay", "short stay"), "index": ("logies", "hotel")},
+    {"value": "logies-shortstay", "label": "Logies – shortstay", "match": ("logies – shortstay", "logies-shortstay", "shortstay", "short stay", "overnachting", "hostel"), "index": ("logies", "hotel")},
+    {"value": "logies", "label": "Logies", "match": ("logies", "overnachting", "hostel", "nachtverblijf", "verblijfsrecreatie"), "index": ("logies",)},
+    {"value": "logiesverstrekkend-bedrijf", "label": "Logiesverstrekkend bedrijf", "match": ("logiesverstrekkend", "overnachting", "logies"), "index": ("logies",)},
+    {"value": "bedrijfsmatig-nachtverblijf", "label": "Bedrijfsmatig nachtverblijf", "match": ("bedrijfsmatig nachtverblijf", "nachtverblijf", "overnachting"), "index": ("logies", "hotel")},
+    {"value": "zakelijk-nachtverblijf", "label": "Zakelijk nachtverblijf", "match": ("zakelijk nachtverblijf", "nachtverblijf", "overnachting"), "index": ("logies", "hotel")},
+    {"value": "hotel", "label": "Hotel", "match": ("hotel", "slaapplaats", "hostel", "overnachting"), "index": ("hotel",)},
+    {"value": "pension", "label": "Pension", "match": ("pension", "overnachting"), "index": ("logies", "hotel")},
+    {"value": "shortstay", "label": "Shortstay", "match": ("shortstay", "short stay", "overnachting", "hostel"), "index": ("logies", "hotel")},
     {"value": "huisvesting-arbeidsmigranten", "label": "Huisvesting arbeidsmigranten", "match": ("arbeidsmigrant", "huisvesting arbeidsmigranten"), "index": ("kamerverhuur", "kamerbewoning", "logies")},
     {"value": "huisvesting-internationale-werknemers", "label": "Huisvesting internationale werknemers", "match": ("internationale werknemer", "internationale werknemers", "huisvesting internationale"), "index": ("kamerverhuur", "kamerbewoning", "logies")},
 )
@@ -42,6 +42,19 @@ TERMEN = (
 TERMS = tuple(item["value"] for item in TERMEN)
 _TERM_MAP = {item["value"]: item for item in TERMEN}
 VERBOD = ("verbod", "uitgesloten", "niet toegestaan", "uit te sluiten")
+# Hoofdbestemmingen die vaak logies toestaan, maar geen "logies" in de naam hebben.
+LOGIES_EXACT = frozenset({
+    "recreatie",
+    "verblijfsrecreatie",
+    "recreatie - verblijfsrecreatie",
+    "recreatie-verblijfsrecreatie",
+})
+LOGIES_WOORDEN = frozenset({
+    "logies", "overnachting", "hostel", "nachtverblijf", "verblijfsrecreatie",
+    "hotel", "slaapplaats", "shortstay", "short stay", "pension", "logiesverstrekkend",
+})
+# Voorkom treffers zoals hondenpension / pensionstalling bij "pension".
+NEGEER = ("hondenpension", "pensionstalling", "dierenkliniek/ - pension", "dierenkliniek/- pension")
 _ENV_LOADED = False
 
 
@@ -95,12 +108,19 @@ def index_termen(gekozen: list[str]) -> list[str]:
 
 
 def past_bij_naam(naam: str, woorden: list[str]) -> bool:
-    tekst = (naam or "").casefold()
+    tekst = (naam or "").casefold().strip()
     if not tekst:
         return False
     if any(woord in tekst for woord in VERBOD):
         return False
-    return any(woord in tekst for woord in woorden)
+    if any(stuk in tekst for stuk in NEGEER):
+        return False
+    if any(woord in tekst for woord in woorden):
+        return True
+    # Exacte recreatie-hoofdbestemming telt mee bij logies/hotel-zoeken.
+    if tekst in LOGIES_EXACT and any(woord in LOGIES_WOORDEN for woord in woorden):
+        return True
+    return False
 
 
 def _call(url: str, method: str = "GET", payload=None, accept: str = "application/hal+json", timeout: int = 45) -> tuple[int, object]:
