@@ -25,6 +25,7 @@ WMS = "https://service.pdok.nl/kadaster/plu/wms/v1_0"
 TILES = "https://service.pdok.nl/omgevingswet/ruimtelijkeplannen/api/v1_0/plannen"
 LOCATIE = "https://api.pdok.nl/bzk/locatieserver/search/v3_1/free"
 BAG = "https://api.pdok.nl/kadaster/bag/ogc/v2/collections/adres/items"
+BAG_VBO = "https://api.pdok.nl/kadaster/bag/ogc/v2/collections/verblijfsobject/items"
 GRENZEN = "https://api.pdok.nl/kadaster/bestuurlijkegebieden/ogc/v1/collections/gemeentegebied/items"
 PROVINCIES_GRENZEN = "https://api.pdok.nl/kadaster/bestuurlijkegebieden/ogc/v1/collections/provinciegebied/items"
 PROVINCIES = {
@@ -843,6 +844,68 @@ def sorteer_adressen(matches: list[dict], volgorde: str) -> list[dict]:
     return items
 
 
+def wil_bag_logies(gekozen: list[str]) -> bool:
+    buckets = set(loketbron.index_termen(gekozen))
+    return bool(buckets & {"logies", "hotel"})
+
+
+def bag_logies_adressen(vak: dict) -> list[dict]:
+    """Adressen met BAG-gebruiksdoel logiesfunctie in het zoekgebied."""
+    url = BAG_VBO + "?" + urllib.parse.urlencode({
+        "bbox": f"{vak['minx']},{vak['miny']},{vak['maxx']},{vak['maxy']}",
+        "bbox-crs": "http://www.opengis.net/def/crs/EPSG/0/28992",
+        "crs": "http://www.opengis.net/def/crs/EPSG/0/28992",
+        "limit": "100",
+        "gebruiksdoel": "logiesfunctie",
+    }, safe=",:")
+    code = str(vak.get("code") or "")
+    gemeenten = {naam.strip().casefold() for naam in (vak.get("gemeenten") or []) if naam}
+    if vak.get("gemeente"):
+        gemeenten.add(vak["gemeente"].strip().casefold())
+    gevonden = []
+    for _ in range(8):
+        status, raw = fetch(url, "application/geo+json", 35)
+        if status != 200 or not raw:
+            break
+        data = json.loads(raw.decode("utf-8"))
+        for feature in data.get("features") or []:
+            props = feature.get("properties") or {}
+            bron_code = str(props.get("bronhouder_identificatie") or "")
+            bron_naam = (props.get("bronhouder_naam") or "").strip().casefold()
+            if code and bron_code and bron_code != code:
+                continue
+            if gemeenten and bron_naam and bron_naam not in gemeenten:
+                continue
+            coords = (feature.get("geometry") or {}).get("coordinates") or []
+            if len(coords) < 2:
+                continue
+            x, y = float(coords[0]), float(coords[1])
+            if vak.get("straal") and vak.get("cx") is not None:
+                if (x - vak["cx"]) ** 2 + (y - vak["cy"]) ** 2 > vak["straal"] ** 2:
+                    continue
+            if not (vak["minx"] <= x <= vak["maxx"] and vak["miny"] <= y <= vak["maxy"]):
+                continue
+            adres = adres_tekst(props)
+            if not adres:
+                continue
+            lat, lon = rd_naar_wgs(x, y)
+            gevonden.append({
+                "adres": adres,
+                "bestemming": "BAG logiesfunctie",
+                "soort": "gebruiksdoel",
+                "plan": "",
+                "lat": round(lat, 6),
+                "lon": round(lon, 6),
+                "gemeente": props.get("bronhouder_naam") or "",
+                "woonplaats": props.get("woonplaats_naam") or "",
+            })
+        volgende = next((link.get("href") for link in data.get("links") or [] if link.get("rel") == "next"), "")
+        if not volgende or len(data.get("features") or []) < 100:
+            break
+        url = volgende
+    return gevonden
+
+
 def adressen(vlak_lijst: list[dict], vak: dict, gekozen: list[str]) -> tuple[list[dict], bool]:
     resultaten = {}
     afgekapt = False
@@ -859,6 +922,17 @@ def adressen(vlak_lijst: list[dict], vak: dict, gekozen: list[str]) -> tuple[lis
                     afgekapt = True
                     continue
                 resultaten[item["adres"]] = item
+    if wil_bag_logies(gekozen):
+        for item in bag_logies_adressen(vak):
+            bestaand = resultaten.get(item["adres"])
+            if bestaand:
+                if item["bestemming"] not in bestaand["bestemming"]:
+                    bestaand["bestemming"] += ", " + item["bestemming"]
+                continue
+            if len(resultaten) >= MAX_MATCHES:
+                afgekapt = True
+                break
+            resultaten[item["adres"]] = item
     return list(resultaten.values()), afgekapt
 
 
@@ -933,7 +1007,11 @@ def zoek(params: dict) -> dict:
                     continue
                 gezien.add(merk)
                 vlak_lijst.append(vlak)
-            matches, afgekapt = adressen(vlak_lijst, vak, gekozen) if vlak_lijst else ([], False)
+            matches, afgekapt = (
+                adressen(vlak_lijst, vak, gekozen)
+                if (vlak_lijst or wil_bag_logies(gekozen))
+                else ([], False)
+            )
             afgekapt = afgekapt or len(vlak_lijst) > 80 or meer or bool(loket_meta.get("afgekapt"))
         except (urllib.error.URLError, json.JSONDecodeError, TimeoutError):
             return {"fout": "De bestemmingskaart of de BAG antwoordt niet."}
@@ -944,6 +1022,8 @@ def zoek(params: dict) -> dict:
             bronnen.append("Ruimtelijke plannen V4")
         if imro_vlakken and (not rp_vlakken or len(imro_vlakken) > len(rp_vlakken)):
             bronnen.append("bestemmingsplan PDOK")
+        if wil_bag_logies(gekozen):
+            bronnen.append("BAG logiesfunctie")
         bron = (" + ".join(bronnen) if bronnen else "Omgevingsloket of bestemmingsplan") + ". Adressen uit de BAG."
         bundel = {
             "matches": matches,

@@ -10,6 +10,7 @@ const WMS = "https://service.pdok.nl/kadaster/plu/wms/v1_0";
 const TILES = "https://service.pdok.nl/omgevingswet/ruimtelijkeplannen/api/v1_0/plannen";
 const LOCATIE = "https://api.pdok.nl/bzk/locatieserver/search/v3_1/free";
 const BAG = "https://api.pdok.nl/kadaster/bag/ogc/v2/collections/adres/items";
+const BAG_VBO = "https://api.pdok.nl/kadaster/bag/ogc/v2/collections/verblijfsobject/items";
 const GRENZEN = "https://api.pdok.nl/kadaster/bestuurlijkegebieden/ogc/v1/collections/gemeentegebied/items";
 const PROVINCIES_GRENZEN = "https://api.pdok.nl/kadaster/bestuurlijkegebieden/ogc/v1/collections/provinciegebied/items";
 const PROVINCIES = new Set(["Drenthe", "Flevoland", "Fryslân", "Gelderland", "Groningen", "Limburg", "Noord-Brabant", "Noord-Holland", "Overijssel", "Utrecht", "Zeeland", "Zuid-Holland"]);
@@ -737,7 +738,59 @@ async function adressenVanVlak(vlak, vak) {
   return gevonden;
 }
 
-async function adressen(vlakLijst, vak) {
+function wilBagLogies(gekozen) {
+  const buckets = new Set(indexTermen(gekozen));
+  return buckets.has("logies") || buckets.has("hotel");
+}
+
+async function bagLogiesAdressen(vak) {
+  let url = `${BAG_VBO}?${new URLSearchParams({
+    bbox: `${vak.minx},${vak.miny},${vak.maxx},${vak.maxy}`,
+    "bbox-crs": "http://www.opengis.net/def/crs/EPSG/0/28992",
+    crs: "http://www.opengis.net/def/crs/EPSG/0/28992",
+    limit: "100",
+    gebruiksdoel: "logiesfunctie",
+  }).toString().replace(/%2C/g, ",").replace(/%3A/g, ":")}`;
+  const code = String(vak.code || "");
+  const gemeenten = new Set((vak.gemeenten || []).map((naam) => String(naam).trim().toLowerCase()).filter(Boolean));
+  if (vak.gemeente) gemeenten.add(String(vak.gemeente).trim().toLowerCase());
+  const gevonden = [];
+  for (let page = 0; page < 8; page += 1) {
+    const [status, data] = await fetchJson(url, 35000);
+    if (status !== 200 || !data) break;
+    for (const feature of data.features || []) {
+      const props = feature.properties || {};
+      const bronCode = String(props.bronhouder_identificatie || "");
+      const bronNaam = String(props.bronhouder_naam || "").trim().toLowerCase();
+      if (code && bronCode && bronCode !== code) continue;
+      if (gemeenten.size && bronNaam && !gemeenten.has(bronNaam)) continue;
+      const coords = feature.geometry?.coordinates || [];
+      if (coords.length < 2) continue;
+      const [x, y] = coords.map(Number);
+      if (vak.straal && vak.cx != null && (x - vak.cx) ** 2 + (y - vak.cy) ** 2 > vak.straal ** 2) continue;
+      if (!(vak.minx <= x && x <= vak.maxx && vak.miny <= y && y <= vak.maxy)) continue;
+      const adres = adresTekst(props);
+      if (!adres) continue;
+      const [lat, lon] = rdNaarWgs(x, y);
+      gevonden.push({
+        adres,
+        bestemming: "BAG logiesfunctie",
+        soort: "gebruiksdoel",
+        plan: "",
+        lat: Math.round(lat * 1e6) / 1e6,
+        lon: Math.round(lon * 1e6) / 1e6,
+        gemeente: props.bronhouder_naam || "",
+        woonplaats: props.woonplaats_naam || "",
+      });
+    }
+    const volgende = (data.links || []).find((link) => link.rel === "next")?.href || "";
+    if (!volgende || (data.features || []).length < 100) break;
+    url = volgende;
+  }
+  return gevonden;
+}
+
+async function adressen(vlakLijst, vak, gekozen = []) {
   const resultaten = new Map();
   let afgekapt = false;
   const batches = await pool(vlakLijst.slice(0, 80), 8, (vlak) => adressenVanVlak(vlak, vak));
@@ -752,6 +805,20 @@ async function adressen(vlakLijst, vak) {
       continue;
     }
     resultaten.set(item.adres, item);
+  }
+  if (wilBagLogies(gekozen)) {
+    for (const item of await bagLogiesAdressen(vak)) {
+      const bestaand = resultaten.get(item.adres);
+      if (bestaand) {
+        if (!bestaand.bestemming.includes(item.bestemming)) bestaand.bestemming += `, ${item.bestemming}`;
+        continue;
+      }
+      if (resultaten.size >= MAX_MATCHES) {
+        afgekapt = true;
+        break;
+      }
+      resultaten.set(item.adres, item);
+    }
   }
   return [[...resultaten.values()], afgekapt];
 }
@@ -840,12 +907,13 @@ export async function zoek(params) {
         gezien.add(merk);
         vlakLijst.push(vlak);
       }
-      const [matches, afgekaptVlak] = vlakLijst.length ? await adressen(vlakLijst, vak) : [[], false];
+      const [matches, afgekaptVlak] = (vlakLijst.length || wilBagLogies(gekozen)) ? await adressen(vlakLijst, vak, gekozen) : [[], false];
       const afgekapt = afgekaptVlak || vlakLijst.length > 80 || meer || Boolean(loketMeta.afgekapt);
       const bronnen = [];
       if (loketLijst.length) bronnen.push("Omgevingsloket (DSO)");
       if (rpLijst.length) bronnen.push("Ruimtelijke plannen V4");
       if (imroLijst.length && (!rpLijst.length || imroLijst.length > rpLijst.length)) bronnen.push("bestemmingsplan PDOK");
+      if (wilBagLogies(gekozen)) bronnen.push("BAG logiesfunctie");
       bundel = {
         matches,
         afgekapt,
