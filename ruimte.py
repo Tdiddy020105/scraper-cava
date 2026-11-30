@@ -14,8 +14,8 @@ import loket as loketbron
 BASE = "https://ruimte.omgevingswet.overheid.nl/ruimtelijke-plannen/api/opvragen/v4"
 USER_AGENT = "Scraper/0.3 (ruimtelijke-plannen-v4)"
 CRS = "epsg:28992"
-MAX_PLANNEN = 24
-MAX_PAGINAS = 4
+MAX_PLANNEN = 48
+MAX_PAGINAS = 10
 PAGE_SIZE = 100
 PLAN_TYPES = {"bestemmingsplan", "wijzigingsplan", "uitwerkingsplan", "beheersverordening", "inpassingsplan"}
 PRIORITEIT = ("buitengebied", "paraplu", "bpbg", "centrum", "kom", "woongebied", "bedrijventerrein")
@@ -134,20 +134,23 @@ def _plan_score(plan_id: str, code: str) -> int:
     score = 0
     if code and f".{code}." in plan_id:
         score += 100
+    # TAM/ontwerp lager, maar niet weg: soms juist hotel/logies-transformaties.
     if "tamop" in low or ".tam" in low:
-        score -= 60
+        score -= 20
     if low.endswith(("-on01", "-ontw", "-oh01")) or "ontwerp" in low:
-        score -= 40
+        score -= 25
     if any(woord in low for woord in PRIORITEIT):
         score += 50
-    if any(low.endswith(suffix) for suffix in ("-vg01", "-vg02", "-vg03", "-vast", "-va01", "-va02", "-vas1")):
+    if any(low.endswith(suffix) for suffix in ("-vg01", "-vg02", "-vg03", "-vast", "-va01", "-va02", "-vas1", "-vas2")):
         score += 15
+    if any(woord in low for woord in ("hotel", "logies", "recreat", "shortstay", "pension")):
+        score += 40
     return score
 
 
 def plannen_in_vak(vak: dict) -> list[str]:
     ids: list[str] = []
-    for page in range(1, 6):
+    for page in range(1, 9):
         query = urllib.parse.urlencode({"page": str(page), "pageSize": "50"})
         status, data = _call(f"{BASE}/plannen/_zoek?{query}", method="POST", payload=_geo_body(vak), timeout=45)
         if status != 200 or not isinstance(data, dict):
@@ -161,7 +164,6 @@ def plannen_in_vak(vak: dict) -> list[str]:
             if not plan_id.startswith("NL.IMRO."):
                 continue
             if soort and soort not in PLAN_TYPES and "bestemmingsplan" not in soort and "bestemmings" not in soort:
-                # Geen harde uitsluiting van lege type; wel overslaan bij duidelijk ander type.
                 if soort in {"structuurvisie", "provinciale verordening", "amvb"}:
                     continue
             if plan_id not in ids:
@@ -170,7 +172,10 @@ def plannen_in_vak(vak: dict) -> list[str]:
             break
     code = str(vak.get("code") or "")
     ids.sort(key=lambda plan_id: (-_plan_score(plan_id, code), plan_id))
-    return ids[:MAX_PLANNEN]
+    # Eerst alle hoog scorende plannen van deze gemeente, daarna de rest.
+    kern = [plan_id for plan_id in ids if _plan_score(plan_id, code) >= 140]
+    rest = [plan_id for plan_id in ids if plan_id not in kern]
+    return (kern + rest)[:MAX_PLANNEN]
 
 
 def _objecten(plan_id: str, collectie: str, vak: dict) -> list[dict]:

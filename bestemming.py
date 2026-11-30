@@ -56,7 +56,7 @@ VOORGANGER = {
 }
 _provincie_cache: dict[str, list[dict]] = {}
 PAGE_SIZE = 15
-MAX_MATCHES = 400
+MAX_MATCHES = 2000
 ORIGIN_X = -285401.92
 ORIGIN_Y = 903401.92
 TERMS = loketbron.TERMS
@@ -698,7 +698,7 @@ def vlakken(plan_ids: list[str], vak: dict, gekozen: list[str], volledig: set[st
         elif volledig and plan_id in volledig:
             limiet = len(tegels) if len(tegels) <= 40 else 40
         else:
-            limiet = len(tegels) if len(tegels) <= 20 else (8 if span > 8000 else 20)
+            limiet = len(tegels) if len(tegels) <= 40 else (16 if span > 8000 else 36)
         for x, y in spreid(tegels, limiet):
             taken.append((plan_id, zoom, x, y))
     gevonden = []
@@ -912,7 +912,7 @@ def adressen(vlak_lijst: list[dict], vak: dict, gekozen: list[str]) -> tuple[lis
     resultaten = {}
     afgekapt = False
     with ThreadPoolExecutor(max_workers=8) as pool:
-        taken = [pool.submit(adressen_van_vlak, vlak, vak) for vlak in vlak_lijst[:80]]
+        taken = [pool.submit(adressen_van_vlak, vlak, vak) for vlak in vlak_lijst[:250]]
         for taak in as_completed(taken):
             for item in taak.result():
                 bestaand = resultaten.get(item["adres"])
@@ -985,19 +985,18 @@ def zoek(params: dict) -> dict:
                 uit_index = plannen_uit_index(vak.get("code") or "", gekozen)
                 plan_ids = list(dict.fromkeys(uit_index + plannen(vak)))
                 meer = False
-            # V4 als die er is; PDOK-tegels vullen aan (of alles als V4 leeg is).
+            # Altijd V4 én PDOK-tegels mergen: tegels vangen plannen die buiten de V4-selectie vallen.
             imro_vlakken = list(rp_vlakken)
-            if not rp_vlakken or len(rp_vlakken) < 8:
-                tegels = [vlak for vlak in vlakken(plan_ids, vak, gekozen, set(uit_index)) if overlapt(vlak, vak)]
-                gezien_rp = {(round(v["ringen"][0][0][0]), round(v["ringen"][0][0][1]), v["naam"]) for v in imro_vlakken if v.get("ringen")}
-                for vlak in tegels:
-                    if not vlak.get("ringen"):
-                        continue
-                    merk = (round(vlak["ringen"][0][0][0]), round(vlak["ringen"][0][0][1]), vlak["naam"])
-                    if merk in gezien_rp:
-                        continue
-                    gezien_rp.add(merk)
-                    imro_vlakken.append(vlak)
+            tegels = [vlak for vlak in vlakken(plan_ids, vak, gekozen, set(uit_index)) if overlapt(vlak, vak)]
+            gezien_rp = {(round(v["ringen"][0][0][0]), round(v["ringen"][0][0][1]), v["naam"]) for v in imro_vlakken if v.get("ringen")}
+            for vlak in tegels:
+                if not vlak.get("ringen"):
+                    continue
+                merk = (round(vlak["ringen"][0][0][0]), round(vlak["ringen"][0][0][1]), vlak["naam"])
+                if merk in gezien_rp:
+                    continue
+                gezien_rp.add(merk)
+                imro_vlakken.append(vlak)
             # Loket eerst; IMRO/RP vult aan.
             gezien = {(round(vlak["ringen"][0][0][0]), round(vlak["ringen"][0][0][1]), vlak["naam"]) for vlak in loket_vlakken if vlak.get("ringen")}
             vlak_lijst = list(loket_vlakken)
@@ -1014,7 +1013,7 @@ def zoek(params: dict) -> dict:
                 if (vlak_lijst or wil_bag_logies(gekozen))
                 else ([], False)
             )
-            afgekapt = afgekapt or len(vlak_lijst) > 80 or meer or bool(loket_meta.get("afgekapt"))
+            afgekapt = afgekapt or len(vlak_lijst) > 250 or meer or bool(loket_meta.get("afgekapt"))
         except (urllib.error.URLError, json.JSONDecodeError, TimeoutError):
             return {"fout": "De bestemmingskaart of de BAG antwoordt niet."}
         bronnen = []

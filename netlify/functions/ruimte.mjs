@@ -3,8 +3,8 @@ import { pastBijNaam, zoekwoorden } from "./loket.mjs";
 const BASE = "https://ruimte.omgevingswet.overheid.nl/ruimtelijke-plannen/api/opvragen/v4";
 const USER_AGENT = "Scraper/0.3 (ruimtelijke-plannen-v4)";
 const CRS = "epsg:28992";
-const MAX_PLANNEN = 16;
-const MAX_PAGINAS = 3;
+const MAX_PLANNEN = 28;
+const MAX_PAGINAS = 6;
 const PAGE_SIZE = 100;
 const PLAN_TYPES = new Set(["bestemmingsplan", "wijzigingsplan", "uitwerkingsplan", "beheersverordening", "inpassingsplan"]);
 const PRIORITEIT = ["buitengebied", "paraplu", "bpbg", "centrum", "kom", "woongebied", "bedrijventerrein"];
@@ -97,16 +97,17 @@ function planScore(planId, code) {
   const low = planId.toLowerCase();
   let score = 0;
   if (code && planId.includes(`.${code}.`)) score += 100;
-  if (low.includes("tamop") || low.includes(".tam")) score -= 60;
-  if (low.endsWith("-on01") || low.endsWith("-ontw") || low.endsWith("-oh01") || low.includes("ontwerp")) score -= 40;
+  if (low.includes("tamop") || low.includes(".tam")) score -= 20;
+  if (low.endsWith("-on01") || low.endsWith("-ontw") || low.endsWith("-oh01") || low.includes("ontwerp")) score -= 25;
   if (PRIORITEIT.some((woord) => low.includes(woord))) score += 50;
-  if (["-vg01", "-vg02", "-vg03", "-vast", "-va01", "-va02", "-vas1"].some((suffix) => low.endsWith(suffix))) score += 15;
+  if (["-vg01", "-vg02", "-vg03", "-vast", "-va01", "-va02", "-vas1", "-vas2"].some((suffix) => low.endsWith(suffix))) score += 15;
+  if (["hotel", "logies", "recreat", "shortstay", "pension"].some((woord) => low.includes(woord))) score += 40;
   return score;
 }
 
 async function plannenInVak(vak) {
   const ids = [];
-  for (let page = 1; page <= 4; page += 1) {
+  for (let page = 1; page <= 6; page += 1) {
     const query = new URLSearchParams({ page: String(page), pageSize: "50" });
     const [status, data] = await call(`${BASE}/plannen/_zoek?${query}`, { method: "POST", payload: geoBody(vak), timeout: 10000 });
     if (status !== 200) break;
@@ -123,7 +124,9 @@ async function plannenInVak(vak) {
   }
   const code = String(vak.code || "");
   ids.sort((a, b) => planScore(b, code) - planScore(a, code) || a.localeCompare(b));
-  return ids.slice(0, MAX_PLANNEN);
+  const kern = ids.filter((planId) => planScore(planId, code) >= 140);
+  const rest = ids.filter((planId) => !kern.includes(planId));
+  return [...kern, ...rest].slice(0, MAX_PLANNEN);
 }
 
 async function objecten(planId, collectie, vak) {

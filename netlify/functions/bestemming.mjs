@@ -38,7 +38,7 @@ const VOORGANGER = {
 };
 const provincieCache = new Map();
 const PAGE_SIZE = 15;
-const MAX_MATCHES = 400;
+const MAX_MATCHES = 1000;
 const ORIGIN_X = -285401.92;
 const ORIGIN_Y = 903401.92;
 const TERMS = LOKET_TERMS;
@@ -624,7 +624,7 @@ async function vlakken(planIds, vak, gekozen, volledig = new Set()) {
       ? Math.min(tegels.length, 8)
       : (volledig.has(planId)
         ? Math.min(tegels.length, 40)
-        : (tegels.length <= 20 ? tegels.length : (span > 8000 ? 8 : 20)));
+        : (tegels.length <= 40 ? tegels.length : (span > 8000 ? 16 : 36)));
     for (const [x, y] of spreid(tegels, limiet)) taken.push([planId, zoom, x, y]);
   });
   const batches = await pool(taken, 12, ([planId, zoom, x, y]) => tegel(planId, zoom, x, y, gekozen));
@@ -795,7 +795,7 @@ async function bagLogiesAdressen(vak) {
 async function adressen(vlakLijst, vak, gekozen = []) {
   const resultaten = new Map();
   let afgekapt = false;
-  const batches = await pool(vlakLijst.slice(0, 80), 8, (vlak) => adressenVanVlak(vlak, vak));
+  const batches = await pool(vlakLijst.slice(0, 200), 8, (vlak) => adressenVanVlak(vlak, vak));
   for (const item of batches.flat()) {
     const bestaand = resultaten.get(item.adres);
     if (bestaand) {
@@ -889,16 +889,14 @@ export async function zoek(params) {
         planIds = [...new Set([...uitIndex, ...await plannen(vak)])];
       }
       let imroLijst = [...rpLijst];
-      if (!rpLijst.length || rpLijst.length < 8) {
-        const tegels = (await vlakken(planIds, vak, gekozen, new Set(uitIndex))).filter((vlak) => overlapt(vlak, vak));
-        const gezienRp = new Set(imroLijst.filter((vlak) => vlak.ringen?.[0]?.[0]).map((vlak) => `${Math.round(vlak.ringen[0][0][0])}|${Math.round(vlak.ringen[0][0][1])}|${vlak.naam}`));
-        for (const vlak of tegels) {
-          if (!vlak.ringen?.[0]?.[0]) continue;
-          const merk = `${Math.round(vlak.ringen[0][0][0])}|${Math.round(vlak.ringen[0][0][1])}|${vlak.naam}`;
-          if (gezienRp.has(merk)) continue;
-          gezienRp.add(merk);
-          imroLijst.push(vlak);
-        }
+      const tegels = (await vlakken(planIds, vak, gekozen, new Set(uitIndex))).filter((vlak) => overlapt(vlak, vak));
+      const gezienRp = new Set(imroLijst.filter((vlak) => vlak.ringen?.[0]?.[0]).map((vlak) => `${Math.round(vlak.ringen[0][0][0])}|${Math.round(vlak.ringen[0][0][1])}|${vlak.naam}`));
+      for (const vlak of tegels) {
+        if (!vlak.ringen?.[0]?.[0]) continue;
+        const merk = `${Math.round(vlak.ringen[0][0][0])}|${Math.round(vlak.ringen[0][0][1])}|${vlak.naam}`;
+        if (gezienRp.has(merk)) continue;
+        gezienRp.add(merk);
+        imroLijst.push(vlak);
       }
       const gezien = new Set(loketLijst.filter((vlak) => vlak.ringen?.[0]?.[0]).map((vlak) => `${Math.round(vlak.ringen[0][0][0])}|${Math.round(vlak.ringen[0][0][1])}|${vlak.naam}`));
       const vlakLijst = [...loketLijst];
@@ -910,7 +908,7 @@ export async function zoek(params) {
         vlakLijst.push(vlak);
       }
       const [matches, afgekaptVlak] = (vlakLijst.length || wilBagLogies(gekozen)) ? await adressen(vlakLijst, vak, gekozen) : [[], false];
-      const afgekapt = afgekaptVlak || vlakLijst.length > 80 || meer || Boolean(loketMeta.afgekapt);
+      const afgekapt = afgekaptVlak || vlakLijst.length > 200 || meer || Boolean(loketMeta.afgekapt);
       const bronnen = [];
       if (loketLijst.length) bronnen.push("Omgevingsloket (DSO)");
       if (rpLijst.length) bronnen.push("Ruimtelijke plannen V4");

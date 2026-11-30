@@ -16,7 +16,7 @@ ONTSLUIT = "https://service.omgevingswet.overheid.nl/publiek/omgevingsinformatie
 GEO = "https://service.omgevingswet.overheid.nl/publiek/omgevingsdocumenten/api/geometrieopvragen/v1"
 CRS = "http://www.opengis.net/def/crs/EPSG/0/28992"
 USER_AGENT = "Scraper/0.3 (omgevingsloket en BAG)"
-MAX_GEOS = 80
+MAX_GEOS = 160
 
 # Alle zoektermen van de klant. value = API-waarde, label = UI-tekst, match = plan-tekst.
 TERMEN = (
@@ -27,14 +27,14 @@ TERMEN = (
     {"value": "onzelfstandige-bewoning", "label": "Onzelfstandige bewoning", "match": ("onzelfstandige bewoning", "onzelfstandig"), "index": ("kamerbewoning", "kamerverhuur")},
     {"value": "onzelfstandige-woonruimte", "label": "Onzelfstandige woonruimte", "match": ("onzelfstandige woonruimte", "onzelfstandig"), "index": ("kamerbewoning", "kamerverhuur")},
     {"value": "huisvesting-meerdere-huishoudens", "label": "Huisvesting van meerdere huishoudens", "match": ("meerdere huishoudens", "woningsplitsing"), "index": ("kamerbewoning", "kamerverhuur")},
-    {"value": "logies-shortstay", "label": "Logies – shortstay", "match": ("logies – shortstay", "logies-shortstay", "shortstay", "short stay", "overnachting", "hostel"), "index": ("logies", "hotel")},
-    {"value": "logies", "label": "Logies", "match": ("logies", "overnachting", "hostel", "nachtverblijf", "verblijfsrecreatie"), "index": ("logies",)},
+    {"value": "logies-shortstay", "label": "Logies – shortstay", "match": ("logies – shortstay", "logies-shortstay", "shortstay", "short stay", "overnachting", "hostel", "bed & breakfast", "bed and breakfast", "b&b"), "index": ("logies", "hotel")},
+    {"value": "logies", "label": "Logies", "match": ("logies", "overnachting", "hostel", "nachtverblijf", "verblijfsrecreatie", "camping", "kampeer", "bed & breakfast", "bed and breakfast", "b&b", "toeristisch"), "index": ("logies",)},
     {"value": "logiesverstrekkend-bedrijf", "label": "Logiesverstrekkend bedrijf", "match": ("logiesverstrekkend", "overnachting", "logies"), "index": ("logies",)},
     {"value": "bedrijfsmatig-nachtverblijf", "label": "Bedrijfsmatig nachtverblijf", "match": ("bedrijfsmatig nachtverblijf", "nachtverblijf", "overnachting"), "index": ("logies", "hotel")},
     {"value": "zakelijk-nachtverblijf", "label": "Zakelijk nachtverblijf", "match": ("zakelijk nachtverblijf", "nachtverblijf", "overnachting"), "index": ("logies", "hotel")},
-    {"value": "hotel", "label": "Hotel", "match": ("hotel", "slaapplaats", "hostel", "overnachting"), "index": ("hotel",)},
-    {"value": "pension", "label": "Pension", "match": ("pension", "overnachting"), "index": ("logies", "hotel")},
-    {"value": "shortstay", "label": "Shortstay", "match": ("shortstay", "short stay", "overnachting", "hostel"), "index": ("logies", "hotel")},
+    {"value": "hotel", "label": "Hotel", "match": ("hotel", "slaapplaats", "hostel", "overnachting", "bed & breakfast", "bed and breakfast"), "index": ("hotel",)},
+    {"value": "pension", "label": "Pension", "match": ("pension", "overnachting", "bed & breakfast", "bed and breakfast"), "index": ("logies", "hotel")},
+    {"value": "shortstay", "label": "Shortstay", "match": ("shortstay", "short stay", "overnachting", "hostel", "bed & breakfast", "bed and breakfast"), "index": ("logies", "hotel")},
     {"value": "huisvesting-arbeidsmigranten", "label": "Huisvesting arbeidsmigranten", "match": ("arbeidsmigrant", "huisvesting arbeidsmigranten"), "index": ("kamerverhuur", "kamerbewoning", "logies")},
     {"value": "huisvesting-internationale-werknemers", "label": "Huisvesting internationale werknemers", "match": ("internationale werknemer", "internationale werknemers", "huisvesting internationale"), "index": ("kamerverhuur", "kamerbewoning", "logies")},
 )
@@ -48,13 +48,19 @@ LOGIES_EXACT = frozenset({
     "verblijfsrecreatie",
     "recreatie - verblijfsrecreatie",
     "recreatie-verblijfsrecreatie",
+    "recreatie - verblijfsrecreatie 1",
+    "recreatie - verblijfsrecreatie 2",
 })
 LOGIES_WOORDEN = frozenset({
     "logies", "overnachting", "hostel", "nachtverblijf", "verblijfsrecreatie",
     "hotel", "slaapplaats", "shortstay", "short stay", "pension", "logiesverstrekkend",
+    "camping", "kampeer", "bed & breakfast", "bed and breakfast", "b&b", "toeristisch",
 })
 # Voorkom treffers zoals hondenpension / pensionstalling bij "pension".
-NEGEER = ("hondenpension", "pensionstalling", "dierenkliniek/ - pension", "dierenkliniek/- pension")
+NEGEER = (
+    "hondenpension", "pensionstalling", "dierenkliniek/ - pension", "dierenkliniek/- pension",
+    "hondenoefenterrein", "natuurtheater",
+)
 _ENV_LOADED = False
 
 
