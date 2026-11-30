@@ -755,6 +755,27 @@ async function adressen(vlakLijst, vak) {
   return [[...resultaten.values()], afgekapt];
 }
 
+function sorteerAdressen(matches, volgorde) {
+  const gekozen = String(volgorde || "adres").trim().toLowerCase();
+  const items = [...matches];
+  if (gekozen === "adres-desc") {
+    items.sort((a, b) => String(b.adres || "").localeCompare(String(a.adres || ""), "nl"));
+  } else if (gekozen === "woonplaats") {
+    items.sort((a, b) => {
+      const plaats = String(a.woonplaats || a.gemeente || "").localeCompare(String(b.woonplaats || b.gemeente || ""), "nl");
+      return plaats || String(a.adres || "").localeCompare(String(b.adres || ""), "nl");
+    });
+  } else if (gekozen === "bestemming") {
+    items.sort((a, b) => {
+      const naam = String(a.bestemming || "").localeCompare(String(b.bestemming || ""), "nl");
+      return naam || String(a.adres || "").localeCompare(String(b.adres || ""), "nl");
+    });
+  } else {
+    items.sort((a, b) => String(a.adres || "").localeCompare(String(b.adres || ""), "nl"));
+  }
+  return items;
+}
+
 export async function zoek(params) {
   const gekozen = termen(params);
   if (!gekozen.length) return { fout: "Kies minstens één zoekterm." };
@@ -801,7 +822,6 @@ export async function zoek(params) {
       }
       const [matches, afgekaptVlak] = vlakLijst.length ? await adressen(vlakLijst, vak) : [[], false];
       const afgekapt = afgekaptVlak || vlakLijst.length > 80 || meer || Boolean(loketMeta.afgekapt);
-      matches.sort((a, b) => a.adres.localeCompare(b.adres, "nl"));
       const bronnen = [];
       if (loketLijst.length) bronnen.push("Omgevingsloket (DSO)");
       if (imroLijst.length) bronnen.push("bestemmingsplan PDOK");
@@ -818,17 +838,21 @@ export async function zoek(params) {
       return { fout: "De bestemmingskaart of de BAG antwoordt niet." };
     }
   }
+  const volgordeRaw = String(params.volgorde || "adres").trim();
+  const volgorde = ["adres", "adres-desc", "woonplaats", "bestemming"].includes(volgordeRaw) ? volgordeRaw : "adres";
+  const matches = sorteerAdressen(bundel.matches, volgorde);
   const start = (page - 1) * PAGE_SIZE;
   return {
-    totaal: bundel.matches.length,
+    totaal: matches.length,
     pagina: page,
     perPagina: PAGE_SIZE,
     afgekapt: bundel.afgekapt,
     gebied: vak.label,
     bestemming: gekozen,
+    volgorde,
     geenVlak: bundel.geenVlak ?? geenVlak(vak, gekozen),
     bron: bundel.bron || "Vastgesteld bestemmingsplan via PDOK. Adressen uit de BAG.",
     activiteiten: bundel.loket?.activiteiten || [],
-    resultaten: bundel.matches.slice(start, start + PAGE_SIZE),
+    resultaten: matches.slice(start, start + PAGE_SIZE),
   };
 }

@@ -68,7 +68,7 @@
     button:disabled { opacity: 0.45; cursor: default; }
     .grid {
       display: grid;
-      grid-template-columns: 1.3fr 1fr 1fr 0.7fr auto;
+      grid-template-columns: 1.2fr 1fr 1fr 0.7fr 1.1fr auto;
       gap: 10px;
       align-items: end;
     }
@@ -270,6 +270,14 @@
               <option value="15">15 km</option>
             </select>
           </label>
+          <label>Volgorde
+            <select id="volgorde" name="volgorde">
+              <option value="adres">Adres A–Z</option>
+              <option value="adres-desc">Adres Z–A</option>
+              <option value="woonplaats">Woonplaats</option>
+              <option value="bestemming">Bestemming</option>
+            </select>
+          </label>
           <button class="primary" type="submit">Zoek</button>
         </div>
         <p class="hint">Een plaats zoekt in een cirkel en gaat voor de gemeente. Een provincie telt alleen als gemeente en plaats leeg zijn.</p>
@@ -319,6 +327,8 @@
         delen.push(`${plaats} · ${straal}`);
       } else if (gemeenteNaam) delen.push(gemeenteNaam);
       else if (provincie) delen.push(provincie);
+      const volgorde = document.querySelector("#volgorde").selectedOptions[0].textContent;
+      if (volgorde && volgorde !== "Adres A–Z") delen.push(volgorde);
       return delen.join(" · ");
     }
 
@@ -378,7 +388,7 @@
       const query = new URLSearchParams();
       const termen = gekozenTermen().map((input) => input.value);
       if (termen.length) query.set("bestemming", termen.join(","));
-      for (const id of ["gemeente", "provincie", "plaats", "straal"]) {
+      for (const id of ["gemeente", "provincie", "plaats", "straal", "volgorde"]) {
         const value = veld(id);
         if (value) query.set(id, value);
       }

@@ -822,6 +822,26 @@ def adressen_van_vlak(vlak: dict, vak: dict) -> list[dict]:
     return gevonden
 
 
+def sorteer_adressen(matches: list[dict], volgorde: str) -> list[dict]:
+    gekozen = (volgorde or "adres").strip().casefold()
+    items = list(matches)
+    if gekozen == "adres-desc":
+        items.sort(key=lambda item: (item.get("adres") or "").casefold(), reverse=True)
+    elif gekozen == "woonplaats":
+        items.sort(key=lambda item: (
+            (item.get("woonplaats") or item.get("gemeente") or "").casefold(),
+            (item.get("adres") or "").casefold(),
+        ))
+    elif gekozen == "bestemming":
+        items.sort(key=lambda item: (
+            (item.get("bestemming") or "").casefold(),
+            (item.get("adres") or "").casefold(),
+        ))
+    else:
+        items.sort(key=lambda item: (item.get("adres") or "").casefold())
+    return items
+
+
 def adressen(vlak_lijst: list[dict], vak: dict, gekozen: list[str]) -> tuple[list[dict], bool]:
     resultaten = {}
     afgekapt = False
@@ -897,7 +917,6 @@ def zoek(params: dict) -> dict:
             afgekapt = afgekapt or len(vlak_lijst) > 80 or meer or bool(loket_meta.get("afgekapt"))
         except (urllib.error.URLError, json.JSONDecodeError, TimeoutError):
             return {"fout": "De bestemmingskaart of de BAG antwoordt niet."}
-        matches.sort(key=lambda item: item["adres"])
         bronnen = []
         if loket_vlakken:
             bronnen.append("Omgevingsloket (DSO)")
@@ -916,7 +935,8 @@ def zoek(params: dict) -> dict:
         if len(_cache) > 12:
             _cache.clear()
         _cache[sleutel] = (nu, bundel)
-    matches = bundel["matches"]
+    volgorde = (params.get("volgorde") or "adres").strip()
+    matches = sorteer_adressen(bundel["matches"], volgorde)
     start = (page - 1) * PAGE_SIZE
     return {
         "totaal": len(matches),
@@ -925,6 +945,7 @@ def zoek(params: dict) -> dict:
         "afgekapt": bundel["afgekapt"],
         "gebied": vak["label"],
         "bestemming": gekozen,
+        "volgorde": volgorde if volgorde in {"adres", "adres-desc", "woonplaats", "bestemming"} else "adres",
         "geenVlak": bundel.get("geenVlak", geen_vlak(vak, gekozen)),
         "bron": bundel.get("bron", "Vastgesteld bestemmingsplan via PDOK. Adressen uit de BAG."),
         "activiteiten": (bundel.get("loket") or {}).get("activiteiten") or [],
