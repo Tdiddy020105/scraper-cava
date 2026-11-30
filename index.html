@@ -32,7 +32,16 @@
       border: 1px solid var(--line);
       border-radius: 14px;
     }
-    .bestemmingen { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0 0 14px; }
+    .termgroep { margin: 0 0 14px; }
+    .termgroep h2 {
+      margin: 0 0 8px;
+      font-size: 13px;
+      font-weight: 650;
+      color: var(--muted);
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+    }
+    .bestemmingen { display: flex; flex-wrap: wrap; gap: 8px 18px; }
     .bestemmingen label {
       flex-direction: row;
       align-items: center;
@@ -128,18 +137,6 @@
       min-height: 40px;
       text-decoration: none;
     }
-    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-    .chip { background: #efe8dc; border-radius: 999px; padding: 3px 8px; font-size: 13px; }
-    .pand iframe { width: 100%; height: 190px; border: 0; border-radius: 10px; }
-    .pand-fout { color: var(--accent); font-size: 14px; margin: 0; }
-    .contact { display: grid; gap: 8px; margin-top: 12px; }
-    .contact h3 { margin: 0; font-size: 15px; }
-    .contact dl { display: grid; grid-template-columns: 9.5rem 1fr; gap: 4px 12px; margin: 0; }
-    .contact dt { color: var(--muted); }
-    .contact dd { margin: 0; overflow-wrap: anywhere; }
-    .contact a { color: var(--accent); }
-    .redenen { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
-    .redenen strong { color: var(--ink); font-weight: 650; }
     .pager { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 28px; }
     .note { margin: 8px 0 48px; color: var(--muted); font-size: 13px; max-width: 78ch; }
     .fout { color: var(--accent); }
@@ -195,32 +192,54 @@
       .grid { grid-template-columns: 1fr; }
       button.primary, .acties a, .acties button { width: 100%; text-align: center; }
       .kaart h2 { font-size: 17px; }
-      .contact dl { grid-template-columns: 1fr; }
     }
   </style>
 </head>
 <body>
   <header>
     <h1>Scraper</h1>
-    <p class="lead">Zoek adressen waar kamerverhuur (longstay), logies (shortstay) of huisvesting van arbeidsmigranten mag. Kies een gemeente, een plaats of een provincie.</p>
+    <p class="lead">Zoek adressen waar kamerverhuur, logies of huisvesting van arbeidsmigranten mag volgens het omgevingsplan.</p>
   </header>
   <main>
     <form id="zoek" class="is-dicht">
       <button type="button" class="vouw" id="vouw" aria-expanded="false" aria-controls="filters">
         <span class="vouw-kop">
           <strong>Zoeken</strong>
-          <span class="vouw-tekst" id="vouwtekst">Logies, Kamerverhuur</span>
+          <span class="vouw-tekst" id="vouwtekst">Kamerverhuur, Logies</span>
         </span>
         <span class="vouw-pijl" aria-hidden="true"></span>
       </button>
       <div id="filters" class="filters">
-        <div class="bestemmingen">
-          <label><input type="checkbox" name="term" value="kamerverhuur" checked>Kamerverhuur</label>
-          <label><input type="checkbox" name="term" value="logies" checked>Logies</label>
-          <label><input type="checkbox" name="term" value="hotel">Hotel</label>
-          <label><input type="checkbox" name="term" value="arbeidsmigranten">Arbeidsmigranten</label>
-          <label><input type="checkbox" name="term" value="horeca">Horeca</label>
-        </div>
+        <section class="termgroep">
+          <h2>Kamerverhuur / longstay</h2>
+          <div class="bestemmingen">
+            <label><input type="checkbox" name="term" value="kamerverhuur" checked>Kamerverhuur</label>
+            <label><input type="checkbox" name="term" value="kamerbewoning">Kamerbewoning</label>
+            <label><input type="checkbox" name="term" value="kamergewijze-bewoning">Kamergewijze bewoning</label>
+            <label><input type="checkbox" name="term" value="onzelfstandige-bewoning">Onzelfstandige bewoning</label>
+            <label><input type="checkbox" name="term" value="onzelfstandige-woonruimte">Onzelfstandige woonruimte</label>
+            <label><input type="checkbox" name="term" value="huisvesting-meerdere-huishoudens">Huisvesting van meerdere huishoudens</label>
+          </div>
+        </section>
+        <section class="termgroep">
+          <h2>Logies / shortstay</h2>
+          <div class="bestemmingen">
+            <label><input type="checkbox" name="term" value="logies" checked>Logies</label>
+            <label><input type="checkbox" name="term" value="logiesverstrekkend-bedrijf">Logiesverstrekkend bedrijf</label>
+            <label><input type="checkbox" name="term" value="bedrijfsmatig-nachtverblijf">Bedrijfsmatig nachtverblijf</label>
+            <label><input type="checkbox" name="term" value="zakelijk-nachtverblijf">Zakelijk nachtverblijf</label>
+            <label><input type="checkbox" name="term" value="hotel">Hotel</label>
+            <label><input type="checkbox" name="term" value="pension">Pension</label>
+            <label><input type="checkbox" name="term" value="shortstay">Shortstay</label>
+          </div>
+        </section>
+        <section class="termgroep">
+          <h2>Specifieke doelgroep</h2>
+          <div class="bestemmingen">
+            <label><input type="checkbox" name="term" value="huisvesting-arbeidsmigranten">Huisvesting arbeidsmigranten</label>
+            <label><input type="checkbox" name="term" value="huisvesting-internationale-werknemers">Huisvesting internationale werknemers</label>
+          </div>
+        </section>
         <div class="grid">
           <label class="suggest">Gemeente
             <input id="gemeente" name="gemeente" placeholder="Amsterdam" autocomplete="off">
@@ -256,7 +275,7 @@
           </label>
           <button class="primary" type="submit">Zoek</button>
         </div>
-        <p class="hint">Kamerverhuur dekt ook kamerbewoning, onzelfstandige woonruimte en woningsplitsing. Logies dekt ook hotel, pension, shortstay en nachtverblijf. Een plaats zoekt in een cirkel en gaat voor de gemeente. Een provincie telt alleen als gemeente en plaats leeg zijn.</p>
+        <p class="hint">Een plaats zoekt in een cirkel en gaat voor de gemeente. Een provincie telt alleen als gemeente en plaats leeg zijn.</p>
       </div>
     </form>
     <div class="statusregel">
@@ -265,7 +284,7 @@
     </div>
     <div id="lijst"></div>
     <div id="pager" class="pager"></div>
-    <p class="note">Bron: Omgevingsloket (DSO) als er een sleutel is, plus bestemmingsplannen en de open BAG. Bij pandgegevens wordt het perceel opgezocht. Van organisaties kunnen openbare contactgegevens meekomen. Van particulieren wordt geen e-mail of telefoonnummer gezocht.</p>
+    <p class="note">Bron: Omgevingsloket (DSO) en bestemmingsplannen, adressen uit de open BAG.</p>
   </main>
   <script>
     const form = document.querySelector("#zoek");
@@ -376,50 +395,6 @@
       })[char]);
     }
 
-    const eigenaarTypen = {
-      private_individual: "Particulier",
-      company: "Bedrijf",
-      foundation: "Stichting",
-      municipality: "Gemeente",
-      government: "Overheid",
-      association: "Vereniging",
-      other_legal_entity: "Andere rechtspersoon",
-      unknown: "Niet vast te stellen",
-    };
-
-    function contactRegel(label, value, link) {
-      if (!value) return "";
-      const inhoud = link
-        ? `<a href="${escapeHtml(value)}" target="_blank" rel="noopener">${escapeHtml(value)}</a>`
-        : escapeHtml(value);
-      return `<dt>${escapeHtml(label)}</dt><dd>${inhoud}</dd>`;
-    }
-
-    function contactBlok(data) {
-      const eigenaar = data.ownership || {};
-      const contact = data.contact_information || {};
-      const regels = [
-        contactRegel("Perceel", eigenaar.parcel),
-        contactRegel("Eigenaar", eigenaar.owner_name),
-        contactRegel("Type", eigenaarTypen[eigenaar.owner_type] || eigenaar.owner_type),
-        contactRegel("Recht", eigenaar.right),
-        contactRegel("KVK", eigenaar.kvk_number || contact.kvk_number),
-        contactRegel("Organisatie", contact.company_name),
-        contactRegel("Website", contact.website, Boolean(contact.website)),
-        contactRegel("E-mail", contact.email),
-        contactRegel("Telefoon", contact.phone),
-        contactRegel("Vestigingsadres", contact.business_address),
-        contactRegel("Contactpersoon", contact.contact_person),
-        contactRegel("Bron", data.contact_source),
-        contactRegel("Geverifieerd", data.contact_verified ? "Ja" : "Nee"),
-      ].join("");
-      const redenen = (data.unavailable || []).map((item) =>
-        `<li><strong>${escapeHtml(item.reason || "")}</strong> ${escapeHtml(item.detail || "")}</li>`
-      ).join("");
-      if (!regels && !redenen) return "";
-      return `<section class="contact"><h3>Eigenaar en contact</h3><dl>${regels}</dl>${redenen ? `<ul class="redenen">${redenen}</ul>` : ""}</section>`;
-    }
-
     async function leesJson(response) {
       const tekst = await response.text();
       try {
@@ -439,7 +414,7 @@
     async function zoek({ invouwen = false } = {}) {
       const termen = gekozenTermen();
       if (termen.length === 0) {
-        status.innerHTML = `<span class="fout">Vink minstens één bestemming aan.</span>`;
+        status.innerHTML = `<span class="fout">Vink minstens één zoekterm aan.</span>`;
         leegmaken();
         return;
       }
@@ -474,17 +449,12 @@
       status.textContent = delen.join(" ");
       if (invouwen && smal.matches) zetFilters(false);
       if (data.resultaten.length === 0) {
-        const gekozen = termen.map((input) => input.value);
+        const gekozen = termen.map((input) => input.parentElement.textContent.trim());
         const genoemd = gekozen.length < 2
           ? gekozen[0]
           : `${gekozen.slice(0, -1).join(", ")} of ${gekozen.at(-1)}`;
         const zinnen = [`Geen adressen gevonden waarvan het plan ${genoemd} noemt.`];
-        if ((gekozen.includes("hotel") || gekozen.includes("logies")) && !gekozen.includes("horeca")) {
-          zinnen.push("Vink Horeca aan. Veel plannen schrijven alleen dat.");
-        }
-        const kamers = gekozen.filter((woord) => woord === "kamerverhuur" || woord === "kamerbewoning");
         if (data.geenVlak) zinnen.push("De landelijke kaart heeft voor deze gemeente geen vlak met die naam.");
-        else if (kamers.length && kamers.length === gekozen.length) zinnen.push("Er is wel een vlak, maar daar staat geen BAG-adres in.");
         lijst.innerHTML = `<p class="leeg">${zinnen.map(escapeHtml).join(" ")}</p>`;
         return;
       }
@@ -501,9 +471,7 @@
             <a href="https://omgevingswet.overheid.nl/regels-op-de-kaart/" target="_blank" rel="noopener">Regels op de kaart</a>
             ${item.lat && item.lon ? `<a href="https://www.openstreetmap.org/directions?to=${item.lat}%2C${item.lon}" target="_blank" rel="noopener">Route</a>` : ""}
             <button type="button" data-kopieer="${escapeHtml(item.adres)}">Kopieer adres</button>
-            <button type="button" data-pand="${escapeHtml(item.adres)}">Pandgegevens</button>
           </div>
-          <div class="pand" hidden></div>
         </article>
       `).join("");
       toonPager(data.totaal, data.perPagina);
@@ -540,43 +508,14 @@
 
     lijst.addEventListener("click", async (event) => {
       const kopie = event.target.closest("[data-kopieer]");
-      if (kopie) {
-        const adres = kopie.dataset.kopieer;
-        try {
-          await navigator.clipboard.writeText(adres);
-          kopie.textContent = "Gekopieerd";
-        } catch (error) {
-          kopie.textContent = adres;
-        }
-        return;
-      }
-      const knop = event.target.closest("[data-pand]");
-      if (!knop) return;
-      const vak = knop.closest("article").querySelector(".pand");
-      vak.hidden = false;
-      vak.textContent = "Pandgegevens ophalen…";
-      let data;
+      if (!kopie) return;
+      const adres = kopie.dataset.kopieer;
       try {
-        const response = await fetch("/api/pand?adres=" + encodeURIComponent(knop.dataset.pand));
-        data = await leesJson(response);
+        await navigator.clipboard.writeText(adres);
+        kopie.textContent = "Gekopieerd";
       } catch (error) {
-        vak.innerHTML = `<p class="pand-fout">${escapeHtml(error.message || "Pandgegevens zijn mislukt.")}</p>`;
-        return;
+        kopie.textContent = adres;
       }
-      if (data.fout) {
-        vak.innerHTML = `<p class="pand-fout">${escapeHtml(data.fout)}</p>`;
-        return;
-      }
-      const chips = [
-        data.oppervlakte ? `${data.oppervlakte} m²` : "",
-        data.bouwjaar ? `bouwjaar ${data.bouwjaar}` : "",
-        ...(data.gebruiksdoelen || []),
-        data.perceel ? `perceel ${data.perceel}` : "",
-      ].filter(Boolean);
-      const kaart = data.lat && data.lon
-        ? `<iframe title="Kaart" loading="lazy" src="https://www.openstreetmap.org/export/embed.html?bbox=${data.lon - 0.008}%2C${data.lat - 0.005}%2C${data.lon + 0.008}%2C${data.lat + 0.005}&amp;layer=mapnik&amp;marker=${data.lat}%2C${data.lon}"></iframe>`
-        : "";
-      vak.innerHTML = `<div class="chips">${chips.map((chip) => `<span class="chip">${escapeHtml(chip)}</span>`).join("")}</div>${kaart}${contactBlok(data)}`;
     });
   </script>
 </body>

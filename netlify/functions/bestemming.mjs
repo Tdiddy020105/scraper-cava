@@ -2,7 +2,7 @@ import { gunzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { heeftSleutel, pastBijNaam, vlakken as loketVlakken, zoekwoorden } from "./loket.mjs";
+import { heeftSleutel, indexTermen, pastBijNaam, TERMS as LOKET_TERMS, vlakken as loketVlakken, zoekwoorden } from "./loket.mjs";
 
 const USER_AGENT = "Scraper/0.3 (bestemming, omgevingsloket en BAG)";
 const WMS = "https://service.pdok.nl/kadaster/plu/wms/v1_0";
@@ -39,7 +39,7 @@ const PAGE_SIZE = 15;
 const MAX_MATCHES = 400;
 const ORIGIN_X = -285401.92;
 const ORIGIN_Y = 903401.92;
-const TERMS = ["kamerverhuur", "logies", "hotel", "arbeidsmigranten", "kamerbewoning", "horeca"];
+const TERMS = LOKET_TERMS;
 const PLAN_TYPES = new Set(["bestemmingsplan", "wijzigingsplan", "uitwerkingsplan", "beheersverordening", "inpassingsplan"]);
 const PLAN_ID = /^NL\.IMRO\.\d{4}\.[A-Za-z0-9]+-[A-Za-z0-9]+$/;
 const cache = new Map();
@@ -47,10 +47,11 @@ const INDEX = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url
 
 function plannenUitIndex(code, gekozen) {
   const codes = [code, ...(VOORGANGER[code] || [])];
+  const buckets = indexTermen(gekozen);
   const ids = [];
   for (const gemeente of codes) {
     const termen = INDEX[gemeente] || {};
-    for (const term of gekozen) {
+    for (const term of buckets) {
       for (const planId of termen[term] || []) {
         if (!ids.includes(planId)) ids.push(planId);
       }
@@ -294,7 +295,12 @@ function planHoort(planId, codes) {
 }
 
 function geenVlak(vak, gekozen) {
-  const kamer = new Set(["kamerverhuur", "kamerbewoning", "arbeidsmigranten"]);
+  const kamer = new Set([
+    "kamerverhuur", "kamerbewoning", "kamergewijze-bewoning",
+    "onzelfstandige-bewoning", "onzelfstandige-woonruimte",
+    "huisvesting-meerdere-huishoudens", "huisvesting-arbeidsmigranten",
+    "huisvesting-internationale-werknemers",
+  ]);
   if (!gekozen.every((term) => kamer.has(term))) return false;
   if (vak.provincie) return !vak.codes.some((code) => plannenUitIndex(code, gekozen).length);
   return Boolean(vak.code) && plannenUitIndex(vak.code || "", gekozen).length === 0;
@@ -776,20 +782,8 @@ export async function zoek(params) {
       let planIds;
       let meer = false;
       if (vak.provincie) {
-        const toegestaan = codesMetVoorganger(vak.codes);
-        if (gekozen.includes("horeca") && gekozen.some((term) => term !== "horeca")) {
-          [uitIndex, meer] = plannenVanProvincie(vak.codes, gekozen.filter((term) => term !== "horeca"), 16);
-          const extra = (await plannen(vak, 5)).filter((planId) => planHoort(planId, toegestaan)).slice(0, 8);
-          planIds = [...new Set([...uitIndex, ...extra])];
-          meer = true;
-        } else if (gekozen.includes("horeca")) {
-          uitIndex = [];
-          planIds = (await plannen(vak, 5)).filter((planId) => planHoort(planId, toegestaan)).slice(0, 16);
-          meer = true;
-        } else {
-          [uitIndex, meer] = plannenVanProvincie(vak.codes, gekozen, 24);
-          planIds = uitIndex;
-        }
+        [uitIndex, meer] = plannenVanProvincie(vak.codes, gekozen, 24);
+        planIds = uitIndex;
       } else {
         uitIndex = plannenUitIndex(vak.code || "", gekozen);
         planIds = [...new Set([...uitIndex, ...await plannen(vak)])];

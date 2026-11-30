@@ -1,8 +1,7 @@
-"""Scraper: zoek openbare plan- en vergunningpublicaties.
+"""Scraper: zoek adressen op logies of kamerverhuur.
 
-Bron is de officiële SRU-koppeling van Officiële Bekendmakingen
-(repository.overheid.nl). Pandgegevens komen uit de open BAG.
-Eigenaar en openbaar organisatiecontact komen uit contact.py.
+Panden komen uit het Omgevingsloket (DSO) en de bestemmingsplankaart.
+Adressen komen uit de open BAG.
 
 Start:  python server.py
 Open:   http://127.0.0.1:8765
@@ -22,7 +21,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import bestemming as bestemmingbron
-import contact as contactbron
 
 HOST = "127.0.0.1"
 PORT = 8765
@@ -516,14 +514,6 @@ def pand(adres: str) -> dict:
         "gemeente": doc.get("gemeentenaam") or "",
         "woonplaats": doc.get("woonplaatsnaam") or "",
     }
-    try:
-        resultaat.update(contactbron.rapport(doc))
-    except Exception:
-        resultaat.update(
-            contactbron.failed(
-                "De contactkoppeling stopte door een onverwachte fout. De plan- en pandgegevens blijven beschikbaar."
-            )
-        )
     if len(_pand_cache) > 200:
         _pand_cache.clear()
     _pand_cache[cleaned] = resultaat

@@ -57,7 +57,7 @@ PAGE_SIZE = 15
 MAX_MATCHES = 400
 ORIGIN_X = -285401.92
 ORIGIN_Y = 903401.92
-TERMS = ("kamerverhuur", "logies", "hotel", "arbeidsmigranten", "kamerbewoning", "horeca")
+TERMS = loketbron.TERMS
 PLAN_TYPES = {"bestemmingsplan", "wijzigingsplan", "uitwerkingsplan", "beheersverordening", "inpassingsplan"}
 PLAN_ID = re.compile(r"NL\.IMRO\.\d{4}\.[A-Za-z0-9]+-[A-Za-z0-9]+")
 _cache: dict[str, tuple[float, dict]] = {}
@@ -68,9 +68,10 @@ _INDEX: dict[str, dict[str, list[str]]] = json.loads(
 
 def plannen_uit_index(code: str, gekozen: list[str]) -> list[str]:
     codes = [code] + VOORGANGER.get(code or "", [])
+    buckets = loketbron.index_termen(gekozen)
     ids: list[str] = []
     for gemeente in codes:
-        for term in gekozen:
+        for term in buckets:
             for plan_id in (_INDEX.get(gemeente) or {}).get(term) or []:
                 if plan_id not in ids:
                     ids.append(plan_id)
@@ -353,7 +354,12 @@ def plan_hoort(plan_id: str, codes: set[str]) -> bool:
 
 
 def geen_vlak(vak: dict, gekozen: list[str]) -> bool:
-    kamer = {"kamerverhuur", "kamerbewoning", "arbeidsmigranten"}
+    kamer = {
+        "kamerverhuur", "kamerbewoning", "kamergewijze-bewoning",
+        "onzelfstandige-bewoning", "onzelfstandige-woonruimte",
+        "huisvesting-meerdere-huishoudens", "huisvesting-arbeidsmigranten",
+        "huisvesting-internationale-werknemers",
+    }
     if not all(term in kamer for term in gekozen):
         return False
     if vak.get("provincie"):
@@ -867,19 +873,8 @@ def zoek(params: dict) -> dict:
                 if gevonden is not None:
                     loket_vlakken = [vlak for vlak in gevonden if overlapt(vlak, vak)]
             if vak.get("provincie"):
-                if "horeca" in gekozen and any(term != "horeca" for term in gekozen):
-                    uit_index, meer = plannen_van_provincie(vak["codes"], [term for term in gekozen if term != "horeca"], 16)
-                    toegestaan = codes_met_voorganger(vak["codes"])
-                    extra = [plan_id for plan_id in plannen(vak, 5) if plan_hoort(plan_id, toegestaan)][:8]
-                    meer = True
-                elif "horeca" in gekozen:
-                    uit_index, meer = [], True
-                    toegestaan = codes_met_voorganger(vak["codes"])
-                    extra = [plan_id for plan_id in plannen(vak, 5) if plan_hoort(plan_id, toegestaan)][:16]
-                else:
-                    uit_index, meer = plannen_van_provincie(vak["codes"], gekozen, 24)
-                    extra = []
-                plan_ids = list(dict.fromkeys(uit_index + extra))
+                uit_index, meer = plannen_van_provincie(vak["codes"], gekozen, 24)
+                plan_ids = list(uit_index)
             else:
                 uit_index = plannen_uit_index(vak.get("code") or "", gekozen)
                 plan_ids = list(dict.fromkeys(uit_index + plannen(vak)))

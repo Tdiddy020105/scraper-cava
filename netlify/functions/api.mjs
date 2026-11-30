@@ -5,8 +5,7 @@ const LOCATIE_URL = "https://api.pdok.nl/bzk/locatieserver/search/v3_1/suggest";
 const LOCATIE_FREE = "https://api.pdok.nl/bzk/locatieserver/search/v3_1/free";
 const LOCATIE_REVERSE = "https://api.pdok.nl/bzk/locatieserver/search/v3_1/reverse";
 const BAG_URL = "https://api.pdok.nl/kadaster/bag/ogc/v2";
-const BRK_URL = "https://api.pdok.nl/kadaster/brk-kadastrale-kaart/ogc/v1";
-const USER_AGENT = "Scraper/0.2 (Netlify; officiële bekendmakingen, BAG en perceel)";
+const USER_AGENT = "Scraper/0.3 (Netlify; omgevingsloket, bestemmingsplan en BAG)";
 const PAGE_SIZE = 15;
 const PROVINCIES = new Set([
   "Drenthe", "Flevoland", "Fryslân", "Gelderland", "Groningen", "Limburg",
@@ -369,83 +368,6 @@ function jsonProps(payload) {
   return payload.features?.[0]?.properties || {};
 }
 
-function note(field, reason, detail) {
-  return { field, reason, detail };
-}
-
-async function perceelVan(doc) {
-  const raw = Array.isArray(doc.gekoppeld_perceel)
-    ? doc.gekoppeld_perceel
-    : (doc.gekoppeld_perceel ? [doc.gekoppeld_perceel] : []);
-  for (const item of raw.slice(0, 3)) {
-    const match = /^([A-Z0-9]{3,6})[-\s]+([A-Z]{1,2})[-\s]+(\d{1,5})$/.exec(String(item).toUpperCase());
-    if (!match) continue;
-    const nummer = String(Number.parseInt(match[3], 10));
-    try {
-      const data = await getJson(`${BRK_URL}/collections/perceel/items?${new URLSearchParams({
-        f: "json",
-        limit: "1",
-        akr_kadastrale_gemeente_code_waarde: match[1],
-        sectie: match[2],
-        perceelnummer: nummer,
-      })}`);
-      const props = data.features?.[0]?.properties;
-      if (!props) continue;
-      const localId = props.identificatie_lokaal_id || "";
-      const namespace = props.identificatie_namespace || "";
-      return {
-        parcel: [props.kadastrale_gemeente_waarde, props.sectie, props.perceelnummer].filter(Boolean).join(" "),
-        parcel_id: [namespace, localId].filter(Boolean).join("."),
-      };
-    } catch {
-      return { parcel: `${match[1]} ${match[2]} ${nummer}`, parcel_id: "" };
-    }
-  }
-  return { parcel: "", parcel_id: "" };
-}
-
-async function rapport(doc) {
-  const ownership = {
-    owner_name: "",
-    owner_type: "",
-    kvk_number: "",
-    parcel: "",
-    parcel_id: "",
-    right: "",
-    source: "",
-  };
-  const contact = {
-    company_name: "",
-    website: "",
-    email: "",
-    phone: "",
-    business_address: "",
-    contact_person: "",
-  };
-  const parcel = await perceelVan(doc);
-  ownership.parcel = parcel.parcel;
-  ownership.parcel_id = parcel.parcel_id;
-  const unavailable = [
-    note("ownership.owner_name", "Authentication required.", "Zet KADASTER_API_KEY. Zonder sleutel is de tenaamstelling niet op te vragen."),
-    note(
-      "ownership.owner_name",
-      "Paid subscription required.",
-      "De open PDOK-kadastrale kaart bevat geen eigenaar. Objectinformatie product 'rechten' kost € 2,96 per adres via Mijn Kadaster met Kadata Internet.",
-    ),
-    note("contact_information.email", "Authentication required.", "Zonder eigenaar is niet te bepalen welke organisatie moet worden gezocht."),
-  ];
-  if (!ownership.parcel) {
-    unavailable.unshift(note("ownership.parcel", "Information not publicly available.", "PDOK Locatieserver en de kadastrale kaart gaven geen perceel bij dit adres."));
-  }
-  return {
-    ownership,
-    contact_information: contact,
-    contact_source: "",
-    contact_verified: false,
-    unavailable,
-  };
-}
-
 export async function pand(adres) {
   const cleaned = String(adres || "").replace(/\s+/g, " ").trim().slice(0, 120);
   if (cleaned.length < 5) return { fout: "Geen bruikbaar adres." };
@@ -490,7 +412,7 @@ export async function pand(adres) {
   const perceel = Array.isArray(doc.gekoppeld_perceel)
     ? doc.gekoppeld_perceel.slice(0, 3).join(", ")
     : (doc.gekoppeld_perceel || "");
-  const resultaat = {
+  return {
     adres: doc.weergavenaam || cleaned,
     lat: punt ? punt[0] : null,
     lon: punt ? punt[1] : null,
@@ -501,18 +423,6 @@ export async function pand(adres) {
     gemeente: doc.gemeentenaam || "",
     woonplaats: doc.woonplaatsnaam || "",
   };
-  try {
-    Object.assign(resultaat, await rapport(doc));
-  } catch {
-    Object.assign(resultaat, {
-      ownership: { owner_name: "", owner_type: "", kvk_number: "", parcel: "", parcel_id: "", right: "", source: "" },
-      contact_information: { company_name: "", website: "", email: "", phone: "", business_address: "", contact_person: "" },
-      contact_source: "",
-      contact_verified: false,
-      unavailable: [note("contact_information", "API does not provide this information.", "De contactkoppeling stopte door een onverwachte fout.")],
-    });
-  }
-  return resultaat;
 }
 
 function jsonResponse(payload, status = 200) {

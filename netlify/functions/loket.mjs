@@ -5,28 +5,26 @@ const CRS = "http://www.opengis.net/def/crs/EPSG/0/28992";
 const USER_AGENT = "Scraper/0.3 (omgevingsloket en BAG)";
 const MAX_GEOS = 24;
 
-export const SYNONIEMEN = {
-  kamerverhuur: [
-    "kamerverhuur", "kamerbewoning", "kamergewijze bewoning", "kamergewijze",
-    "onzelfstandige bewoning", "onzelfstandige woonruimte", "onzelfstandig",
-    "meerdere huishoudens", "woningsplitsing", "longstay", "long stay",
-  ],
-  logies: [
-    "logies", "logiesverstrekkend", "nachtverblijf", "bedrijfsmatig nachtverblijf",
-    "zakelijk nachtverblijf", "hotel", "pension", "shortstay", "short stay", "slaapplaats",
-  ],
-  arbeidsmigranten: [
-    "arbeidsmigrant", "internationale werknemer", "internationale werknemers",
-    "huisvesting arbeidsmigranten", "huisvesting internationale",
-  ],
-  hotel: ["hotel", "slaapplaatsen in een hotel"],
-  kamerbewoning: [
-    "kamerbewoning", "kamergewijze bewoning", "kamergewijze",
-    "onzelfstandige bewoning", "onzelfstandige woonruimte", "onzelfstandig",
-  ],
-  horeca: ["horeca"],
-};
+export const TERMEN = [
+  { value: "kamerverhuur", label: "Kamerverhuur", groep: "Kamerverhuur / longstay", match: ["kamerverhuur", "longstay", "long stay"], index: ["kamerverhuur"] },
+  { value: "kamerbewoning", label: "Kamerbewoning", groep: "Kamerverhuur / longstay", match: ["kamerbewoning"], index: ["kamerbewoning"] },
+  { value: "kamergewijze-bewoning", label: "Kamergewijze bewoning", groep: "Kamerverhuur / longstay", match: ["kamergewijze bewoning", "kamergewijze"], index: ["kamerbewoning", "kamerverhuur"] },
+  { value: "onzelfstandige-bewoning", label: "Onzelfstandige bewoning", groep: "Kamerverhuur / longstay", match: ["onzelfstandige bewoning", "onzelfstandig"], index: ["kamerbewoning", "kamerverhuur"] },
+  { value: "onzelfstandige-woonruimte", label: "Onzelfstandige woonruimte", groep: "Kamerverhuur / longstay", match: ["onzelfstandige woonruimte", "onzelfstandig"], index: ["kamerbewoning", "kamerverhuur"] },
+  { value: "huisvesting-meerdere-huishoudens", label: "Huisvesting van meerdere huishoudens", groep: "Kamerverhuur / longstay", match: ["meerdere huishoudens", "woningsplitsing"], index: ["kamerbewoning", "kamerverhuur"] },
+  { value: "logies", label: "Logies", groep: "Logies / shortstay", match: ["logies"], index: ["logies"] },
+  { value: "logiesverstrekkend-bedrijf", label: "Logiesverstrekkend bedrijf", groep: "Logies / shortstay", match: ["logiesverstrekkend", "logies"], index: ["logies"] },
+  { value: "bedrijfsmatig-nachtverblijf", label: "Bedrijfsmatig nachtverblijf", groep: "Logies / shortstay", match: ["bedrijfsmatig nachtverblijf", "nachtverblijf"], index: ["logies", "hotel"] },
+  { value: "zakelijk-nachtverblijf", label: "Zakelijk nachtverblijf", groep: "Logies / shortstay", match: ["zakelijk nachtverblijf", "nachtverblijf"], index: ["logies", "hotel"] },
+  { value: "hotel", label: "Hotel", groep: "Logies / shortstay", match: ["hotel", "slaapplaats"], index: ["hotel"] },
+  { value: "pension", label: "Pension", groep: "Logies / shortstay", match: ["pension"], index: ["logies", "hotel"] },
+  { value: "shortstay", label: "Shortstay", groep: "Logies / shortstay", match: ["shortstay", "short stay"], index: ["logies", "hotel"] },
+  { value: "huisvesting-arbeidsmigranten", label: "Huisvesting arbeidsmigranten", groep: "Specifieke doelgroep", match: ["arbeidsmigrant", "huisvesting arbeidsmigranten"], index: ["kamerverhuur", "kamerbewoning", "logies"] },
+  { value: "huisvesting-internationale-werknemers", label: "Huisvesting internationale werknemers", groep: "Specifieke doelgroep", match: ["internationale werknemer", "internationale werknemers", "huisvesting internationale"], index: ["kamerverhuur", "kamerbewoning", "logies"] },
+];
 
+export const TERMS = TERMEN.map((item) => item.value);
+const TERM_MAP = Object.fromEntries(TERMEN.map((item) => [item.value, item]));
 const VERBOD = ["verbod", "uitgesloten", "niet toegestaan", "uit te sluiten"];
 
 export function heeftSleutel() {
@@ -36,12 +34,22 @@ export function heeftSleutel() {
 export function zoekwoorden(gekozen) {
   const woorden = [];
   for (const term of gekozen) {
-    for (const woord of SYNONIEMEN[term] || [term]) {
+    const bron = TERM_MAP[term]?.match || [term.replaceAll("-", " ")];
+    for (const woord of bron) {
       if (!woorden.includes(woord)) woorden.push(woord);
     }
-    if (!woorden.includes(term)) woorden.push(term);
   }
   return woorden;
+}
+
+export function indexTermen(gekozen) {
+  const ids = [];
+  for (const term of gekozen) {
+    for (const bucket of TERM_MAP[term]?.index || [term]) {
+      if (!ids.includes(bucket)) ids.push(bucket);
+    }
+  }
+  return ids.length ? ids : [...gekozen];
 }
 
 export function pastBijNaam(naam, woorden) {

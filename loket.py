@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import json
-import math
+import os
 import re
 import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
-
-import contact as contactbron
+from pathlib import Path
 
 PRESENT = "https://service.omgevingswet.overheid.nl/publiek/omgevingsdocumenten/api/presenteren/v8"
 ONTSLUIT = "https://service.omgevingswet.overheid.nl/publiek/omgevingsinformatie/api/ontsluiten/v2"
@@ -19,68 +18,78 @@ CRS = "http://www.opengis.net/def/crs/EPSG/0/28992"
 USER_AGENT = "Scraper/0.3 (omgevingsloket en BAG)"
 MAX_GEOS = 80
 
-# Groepen in de UI → woorden die in activiteit- of aanduidingsnamen mogen staan.
-SYNONIEMEN = {
-    "kamerverhuur": (
-        "kamerverhuur",
-        "kamerbewoning",
-        "kamergewijze bewoning",
-        "kamergewijze",
-        "onzelfstandige bewoning",
-        "onzelfstandige woonruimte",
-        "onzelfstandig",
-        "meerdere huishoudens",
-        "woningsplitsing",
-        "longstay",
-        "long stay",
-    ),
-    "logies": (
-        "logies",
-        "logiesverstrekkend",
-        "nachtverblijf",
-        "bedrijfsmatig nachtverblijf",
-        "zakelijk nachtverblijf",
-        "hotel",
-        "pension",
-        "shortstay",
-        "short stay",
-        "slaapplaats",
-    ),
-    "arbeidsmigranten": (
-        "arbeidsmigrant",
-        "internationale werknemer",
-        "internationale werknemers",
-        "huisvesting arbeidsmigranten",
-        "huisvesting internationale",
-    ),
-    "hotel": ("hotel", "slaapplaatsen in een hotel"),
-    "kamerbewoning": (
-        "kamerbewoning",
-        "kamergewijze bewoning",
-        "kamergewijze",
-        "onzelfstandige bewoning",
-        "onzelfstandige woonruimte",
-        "onzelfstandig",
-    ),
-    "horeca": ("horeca",),
-}
+# Alle zoektermen van de klant. value = API-waarde, label = UI-tekst, match = plan-tekst.
+TERMEN = (
+    {"value": "kamerverhuur", "label": "Kamerverhuur", "groep": "Kamerverhuur / longstay", "match": ("kamerverhuur", "longstay", "long stay"), "index": ("kamerverhuur",)},
+    {"value": "kamerbewoning", "label": "Kamerbewoning", "groep": "Kamerverhuur / longstay", "match": ("kamerbewoning",), "index": ("kamerbewoning",)},
+    {"value": "kamergewijze-bewoning", "label": "Kamergewijze bewoning", "groep": "Kamerverhuur / longstay", "match": ("kamergewijze bewoning", "kamergewijze"), "index": ("kamerbewoning", "kamerverhuur")},
+    {"value": "onzelfstandige-bewoning", "label": "Onzelfstandige bewoning", "groep": "Kamerverhuur / longstay", "match": ("onzelfstandige bewoning", "onzelfstandig"), "index": ("kamerbewoning", "kamerverhuur")},
+    {"value": "onzelfstandige-woonruimte", "label": "Onzelfstandige woonruimte", "groep": "Kamerverhuur / longstay", "match": ("onzelfstandige woonruimte", "onzelfstandig"), "index": ("kamerbewoning", "kamerverhuur")},
+    {"value": "huisvesting-meerdere-huishoudens", "label": "Huisvesting van meerdere huishoudens", "groep": "Kamerverhuur / longstay", "match": ("meerdere huishoudens", "woningsplitsing"), "index": ("kamerbewoning", "kamerverhuur")},
+    {"value": "logies", "label": "Logies", "groep": "Logies / shortstay", "match": ("logies",), "index": ("logies",)},
+    {"value": "logiesverstrekkend-bedrijf", "label": "Logiesverstrekkend bedrijf", "groep": "Logies / shortstay", "match": ("logiesverstrekkend", "logies"), "index": ("logies",)},
+    {"value": "bedrijfsmatig-nachtverblijf", "label": "Bedrijfsmatig nachtverblijf", "groep": "Logies / shortstay", "match": ("bedrijfsmatig nachtverblijf", "nachtverblijf"), "index": ("logies", "hotel")},
+    {"value": "zakelijk-nachtverblijf", "label": "Zakelijk nachtverblijf", "groep": "Logies / shortstay", "match": ("zakelijk nachtverblijf", "nachtverblijf"), "index": ("logies", "hotel")},
+    {"value": "hotel", "label": "Hotel", "groep": "Logies / shortstay", "match": ("hotel", "slaapplaats"), "index": ("hotel",)},
+    {"value": "pension", "label": "Pension", "groep": "Logies / shortstay", "match": ("pension",), "index": ("logies", "hotel")},
+    {"value": "shortstay", "label": "Shortstay", "groep": "Logies / shortstay", "match": ("shortstay", "short stay"), "index": ("logies", "hotel")},
+    {"value": "huisvesting-arbeidsmigranten", "label": "Huisvesting arbeidsmigranten", "groep": "Specifieke doelgroep", "match": ("arbeidsmigrant", "huisvesting arbeidsmigranten"), "index": ("kamerverhuur", "kamerbewoning", "logies")},
+    {"value": "huisvesting-internationale-werknemers", "label": "Huisvesting internationale werknemers", "groep": "Specifieke doelgroep", "match": ("internationale werknemer", "internationale werknemers", "huisvesting internationale"), "index": ("kamerverhuur", "kamerbewoning", "logies")},
+)
 
+TERMS = tuple(item["value"] for item in TERMEN)
+_TERM_MAP = {item["value"]: item for item in TERMEN}
 VERBOD = ("verbod", "uitgesloten", "niet toegestaan", "uit te sluiten")
+_ENV_LOADED = False
+
+
+def load_env() -> None:
+    global _ENV_LOADED
+    if _ENV_LOADED:
+        return
+    _ENV_LOADED = True
+    path = Path(__file__).resolve().parent / ".env"
+    if not path.is_file():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            continue
+        key, value = stripped.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
+def env(name: str) -> str:
+    load_env()
+    return (os.environ.get(name) or "").strip()
 
 
 def heeft_sleutel() -> bool:
-    return bool(contactbron.env("DSO_API_KEY"))
+    return bool(env("DSO_API_KEY"))
 
 
 def zoekwoorden(gekozen: list[str]) -> list[str]:
     woorden: list[str] = []
     for term in gekozen:
-        for woord in SYNONIEMEN.get(term, (term,)):
+        item = _TERM_MAP.get(term)
+        bron = item["match"] if item else (term.replace("-", " "),)
+        for woord in bron:
             if woord not in woorden:
                 woorden.append(woord)
-        if term not in woorden:
-            woorden.append(term)
     return woorden
+
+
+def index_termen(gekozen: list[str]) -> list[str]:
+    ids: list[str] = []
+    for term in gekozen:
+        item = _TERM_MAP.get(term)
+        for bucket in (item["index"] if item else (term,)):
+            if bucket not in ids:
+                ids.append(bucket)
+    return ids or list(gekozen)
 
 
 def past_bij_naam(naam: str, woorden: list[str]) -> bool:
@@ -93,7 +102,7 @@ def past_bij_naam(naam: str, woorden: list[str]) -> bool:
 
 
 def _call(url: str, method: str = "GET", payload=None, accept: str = "application/hal+json", timeout: int = 45) -> tuple[int, object]:
-    key = contactbron.env("DSO_API_KEY")
+    key = env("DSO_API_KEY")
     if not key:
         return 401, {"title": "Geen DSO_API_KEY"}
     data = None if payload is None else json.dumps(payload).encode("utf-8")
@@ -270,7 +279,6 @@ def vlakken_uit_annotaties(data: dict, woorden: list[str], plan_uri_id: str) -> 
 
 
 def vlakken(vak: dict, gekozen: list[str]) -> tuple[list[dict] | None, dict]:
-    """Geef vlakken uit het omgevingsplan, of None als het loket niet bruikbaar is."""
     if not heeft_sleutel():
         return None, {"fout": "Geen DSO_API_KEY"}
     if vak.get("provincie"):
