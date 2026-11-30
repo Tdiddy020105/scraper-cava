@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { heeftSleutel, indexTermen, pastBijNaam, TERMS as LOKET_TERMS, vlakken as loketVlakken, zoekwoorden } from "./loket.mjs";
+import { heeftSleutel as heeftRpSleutel, vlakken as ruimteVlakken } from "./ruimte.mjs";
 
 const USER_AGENT = "Scraper/0.3 (bestemming, omgevingsloket en BAG)";
 const WMS = "https://service.pdok.nl/kadaster/plu/wms/v1_0";
@@ -786,6 +787,7 @@ export async function zoek(params) {
     vak: Object.fromEntries(Object.entries(vak).map(([key, value]) => [key, typeof value === "number" ? Math.round(value * 10) / 10 : value])),
     termen: gekozen,
     loket: heeftSleutel(),
+    rp: heeftRpSleutel(),
   });
   const nu = Date.now();
   const gecached = cache.get(sleutel);
@@ -800,6 +802,13 @@ export async function zoek(params) {
         if (loketMeta.fout) return { fout: loketMeta.fout };
         if (gevonden) loketLijst = gevonden.filter((vlak) => overlapt(vlak, vak));
       }
+      let rpLijst = [];
+      let rpMeta = {};
+      if (heeftRpSleutel() && !vak.provincie) {
+        const [gevondenRp, metaRp] = await ruimteVlakken(vak, gekozen);
+        rpMeta = metaRp || {};
+        if (gevondenRp) rpLijst = gevondenRp.filter((vlak) => overlapt(vlak, vak));
+      }
       let uitIndex;
       let planIds;
       let meer = false;
@@ -810,7 +819,18 @@ export async function zoek(params) {
         uitIndex = plannenUitIndex(vak.code || "", gekozen);
         planIds = [...new Set([...uitIndex, ...await plannen(vak)])];
       }
-      const imroLijst = (await vlakken(planIds, vak, gekozen, new Set(uitIndex))).filter((vlak) => overlapt(vlak, vak));
+      let imroLijst = [...rpLijst];
+      if (!rpLijst.length || rpLijst.length < 8) {
+        const tegels = (await vlakken(planIds, vak, gekozen, new Set(uitIndex))).filter((vlak) => overlapt(vlak, vak));
+        const gezienRp = new Set(imroLijst.filter((vlak) => vlak.ringen?.[0]?.[0]).map((vlak) => `${Math.round(vlak.ringen[0][0][0])}|${Math.round(vlak.ringen[0][0][1])}|${vlak.naam}`));
+        for (const vlak of tegels) {
+          if (!vlak.ringen?.[0]?.[0]) continue;
+          const merk = `${Math.round(vlak.ringen[0][0][0])}|${Math.round(vlak.ringen[0][0][1])}|${vlak.naam}`;
+          if (gezienRp.has(merk)) continue;
+          gezienRp.add(merk);
+          imroLijst.push(vlak);
+        }
+      }
       const gezien = new Set(loketLijst.filter((vlak) => vlak.ringen?.[0]?.[0]).map((vlak) => `${Math.round(vlak.ringen[0][0][0])}|${Math.round(vlak.ringen[0][0][1])}|${vlak.naam}`));
       const vlakLijst = [...loketLijst];
       for (const vlak of imroLijst) {
@@ -824,12 +844,14 @@ export async function zoek(params) {
       const afgekapt = afgekaptVlak || vlakLijst.length > 80 || meer || Boolean(loketMeta.afgekapt);
       const bronnen = [];
       if (loketLijst.length) bronnen.push("Omgevingsloket (DSO)");
-      if (imroLijst.length) bronnen.push("bestemmingsplan PDOK");
+      if (rpLijst.length) bronnen.push("Ruimtelijke plannen V4");
+      if (imroLijst.length && (!rpLijst.length || imroLijst.length > rpLijst.length)) bronnen.push("bestemmingsplan PDOK");
       bundel = {
         matches,
         afgekapt,
         bron: `${bronnen.length ? bronnen.join(" + ") : "Omgevingsloket of bestemmingsplan"}. Adressen uit de BAG.`,
         loket: loketMeta,
+        rp: rpMeta,
         geenVlak: !vlakLijst.length && (geenVlak(vak, gekozen) || Boolean(loketMeta.alleen_ambtsgebied)),
       };
       if (cache.size > 12) cache.clear();

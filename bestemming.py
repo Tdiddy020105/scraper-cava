@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import loket as loketbron
+import ruimte as ruimtebron
 
 USER_AGENT = "Scraper/0.3 (bestemming, omgevingsloket en BAG)"
 WMS = "https://service.pdok.nl/kadaster/plu/wms/v1_0"
@@ -877,6 +878,7 @@ def zoek(params: dict) -> dict:
             "vak": {k: round(v, 1) if isinstance(v, float) else v for k, v in vak.items()},
             "termen": gekozen,
             "loket": loketbron.heeft_sleutel(),
+            "rp": ruimtebron.heeft_sleutel(),
         },
         sort_keys=True,
     )
@@ -894,6 +896,12 @@ def zoek(params: dict) -> dict:
                     return {"fout": loket_meta["fout"]}
                 if gevonden is not None:
                     loket_vlakken = [vlak for vlak in gevonden if overlapt(vlak, vak)]
+            rp_vlakken: list[dict] = []
+            rp_meta: dict = {}
+            if ruimtebron.heeft_sleutel() and not vak.get("provincie"):
+                gevonden_rp, rp_meta = ruimtebron.vlakken(vak, gekozen)
+                if gevonden_rp:
+                    rp_vlakken = [vlak for vlak in gevonden_rp if overlapt(vlak, vak)]
             if vak.get("provincie"):
                 uit_index, meer = plannen_van_provincie(vak["codes"], gekozen, 24)
                 plan_ids = list(uit_index)
@@ -901,8 +909,20 @@ def zoek(params: dict) -> dict:
                 uit_index = plannen_uit_index(vak.get("code") or "", gekozen)
                 plan_ids = list(dict.fromkeys(uit_index + plannen(vak)))
                 meer = False
-            imro_vlakken = [vlak for vlak in vlakken(plan_ids, vak, gekozen, set(uit_index)) if overlapt(vlak, vak)]
-            # Loket eerst; IMRO vult aan als er nog ruimte is.
+            # V4 als die er is; PDOK-tegels vullen aan (of alles als V4 leeg is).
+            imro_vlakken = list(rp_vlakken)
+            if not rp_vlakken or len(rp_vlakken) < 8:
+                tegels = [vlak for vlak in vlakken(plan_ids, vak, gekozen, set(uit_index)) if overlapt(vlak, vak)]
+                gezien_rp = {(round(v["ringen"][0][0][0]), round(v["ringen"][0][0][1]), v["naam"]) for v in imro_vlakken if v.get("ringen")}
+                for vlak in tegels:
+                    if not vlak.get("ringen"):
+                        continue
+                    merk = (round(vlak["ringen"][0][0][0]), round(vlak["ringen"][0][0][1]), vlak["naam"])
+                    if merk in gezien_rp:
+                        continue
+                    gezien_rp.add(merk)
+                    imro_vlakken.append(vlak)
+            # Loket eerst; IMRO/RP vult aan.
             gezien = {(round(vlak["ringen"][0][0][0]), round(vlak["ringen"][0][0][1]), vlak["naam"]) for vlak in loket_vlakken if vlak.get("ringen")}
             vlak_lijst = list(loket_vlakken)
             for vlak in imro_vlakken:
@@ -920,16 +940,19 @@ def zoek(params: dict) -> dict:
         bronnen = []
         if loket_vlakken:
             bronnen.append("Omgevingsloket (DSO)")
-        if imro_vlakken:
+        if rp_vlakken:
+            bronnen.append("Ruimtelijke plannen V4")
+        if imro_vlakken and (not rp_vlakken or len(imro_vlakken) > len(rp_vlakken)):
             bronnen.append("bestemmingsplan PDOK")
         bron = (" + ".join(bronnen) if bronnen else "Omgevingsloket of bestemmingsplan") + ". Adressen uit de BAG."
         bundel = {
             "matches": matches,
             "afgekapt": afgekapt,
-            "plannen": len(plan_ids),
+            "plannen": rp_meta.get("plannen") if rp_vlakken else len(plan_ids),
             "vlakken": len(vlak_lijst),
             "bron": bron,
             "loket": loket_meta,
+            "rp": rp_meta,
             "geenVlak": (not vlak_lijst) and (geen_vlak(vak, gekozen) or bool(loket_meta.get("alleen_ambtsgebied"))),
         }
         if len(_cache) > 12:
