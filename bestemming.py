@@ -55,7 +55,7 @@ VOORGANGER = {
     "1992": ["0501", "0614"],
 }
 _provincie_cache: dict[str, list[dict]] = {}
-PAGE_SIZE = 15
+PAGE_SIZE = 50
 MAX_MATCHES = 2000
 ORIGIN_X = -285401.92
 ORIGIN_Y = 903401.92
@@ -986,6 +986,11 @@ def zoek(params: dict) -> dict:
         page = max(1, int(params.get("page", "1")))
     except ValueError:
         page = 1
+    try:
+        page_size = int(params.get("perPagina") or PAGE_SIZE)
+    except ValueError:
+        page_size = PAGE_SIZE
+    page_size = max(10, min(200, page_size))
     vak, fout = gebied(params)
     if fout:
         return {"fout": fout}
@@ -1081,11 +1086,11 @@ def zoek(params: dict) -> dict:
         _cache[sleutel] = (nu, bundel)
     volgorde = (params.get("volgorde") or "adres").strip()
     matches = sorteer_adressen(bundel["matches"], volgorde)
-    start = (page - 1) * PAGE_SIZE
+    start = (page - 1) * page_size
     return {
         "totaal": len(matches),
         "pagina": page,
-        "perPagina": PAGE_SIZE,
+        "perPagina": page_size,
         "afgekapt": bundel["afgekapt"],
         "gebied": vak["label"],
         "bestemming": gekozen,
@@ -1093,5 +1098,5 @@ def zoek(params: dict) -> dict:
         "geenVlak": bundel.get("geenVlak", geen_vlak(vak, gekozen)),
         "bron": bundel.get("bron", "Vastgesteld bestemmingsplan via PDOK. Adressen uit de BAG."),
         "activiteiten": (bundel.get("loket") or {}).get("activiteiten") or [],
-        "resultaten": matches[start:start + PAGE_SIZE],
+        "resultaten": matches[start:start + page_size],
     }

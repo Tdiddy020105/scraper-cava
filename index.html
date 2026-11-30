@@ -110,6 +110,8 @@
     .suggest li:hover { background: var(--accent-soft); }
     .statusregel { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; min-height: 1.4em; }
     .status { color: var(--muted); margin: 0; }
+    .resultaatfilter { display: grid; gap: 6px; margin: 12px 0 4px; color: var(--muted); font-size: 13px; }
+    .resultaatfilter input { max-width: 320px; }
     .kaart {
       display: grid;
       gap: 6px;
@@ -280,8 +282,11 @@
     </form>
     <div class="statusregel">
       <p id="status" class="status"></p>
-      <button type="button" id="kopieerlijst" hidden>Kopieer adressen</button>
+      <button type="button" id="kopieerlijst" hidden>Kopieer alle adressen</button>
     </div>
+    <label id="resultaatfilter" class="resultaatfilter" hidden>Filter in resultaten
+      <input id="adresfilter" type="search" placeholder="bijv. I.B.C.weg" autocomplete="off">
+    </label>
     <div id="lijst"></div>
     <div id="pager" class="pager"></div>
     <p class="note">Bron: Omgevingsloket (DSO), Ruimtelijke plannen V4, bestemmingsplankaart en BAG (ook logiesfunctie). Grote zoeken kunnen langer duren.</p>
@@ -295,8 +300,11 @@
     const lijst = document.querySelector("#lijst");
     const pager = document.querySelector("#pager");
     const kopieerLijst = document.querySelector("#kopieerlijst");
+    const resultaatFilter = document.querySelector("#resultaatfilter");
+    const adresFilter = document.querySelector("#adresfilter");
     const suggesties = document.querySelector("#suggesties");
     const gemeente = document.querySelector("#gemeente");
+    let alleResultaten = [];
     let pagina = 1;
     let timer;
     let verzoek = 0;
@@ -408,9 +416,45 @@
 
     function leegmaken() {
       zichtbareAdressen = [];
+      alleResultaten = [];
       kopieerLijst.hidden = true;
+      resultaatFilter.hidden = true;
+      adresFilter.value = "";
       lijst.innerHTML = "";
       pager.innerHTML = "";
+    }
+
+    function toonResultaten(items) {
+      if (!items.length) {
+        lijst.innerHTML = `<p class="leeg">Geen adressen die bij dit filter passen.</p>`;
+        zichtbareAdressen = [];
+        return;
+      }
+      zichtbareAdressen = items.map((item) => item.adres);
+      lijst.innerHTML = items.map((item) => `
+        <article class="kaart">
+          <div class="meta">
+            <span class="pill">${escapeHtml(item.bestemming || "plan")}</span>
+            <span>${escapeHtml(item.woonplaats || item.gemeente || "")}</span>
+          </div>
+          <h2>${escapeHtml(item.adres)}</h2>
+          <div class="acties">
+            <a href="https://omgevingswet.overheid.nl/regels-op-de-kaart/" target="_blank" rel="noopener">Regels op de kaart</a>
+            ${item.lat && item.lon ? `<a href="https://www.openstreetmap.org/directions?to=${item.lat}%2C${item.lon}" target="_blank" rel="noopener">Route</a>` : ""}
+            <button type="button" data-kopieer="${escapeHtml(item.adres)}">Kopieer adres</button>
+          </div>
+        </article>
+      `).join("");
+    }
+
+    function pasAdresFilterToe() {
+      const zoek = adresFilter.value.trim().toLowerCase();
+      if (!zoek) {
+        toonResultaten(alleResultaten);
+        return;
+      }
+      toonResultaten(alleResultaten.filter((item) => String(item.adres || "").toLowerCase().includes(zoek)
+        || String(item.bestemming || "").toLowerCase().includes(zoek)));
     }
 
     async function zoek({ invouwen = false } = {}) {
@@ -444,11 +488,14 @@
         return;
       }
       const aantal = data.totaal.toLocaleString("nl-NL");
+      const per = data.perPagina || 50;
+      const paginaAantal = Math.max(1, Math.ceil((data.totaal || 0) / per));
       const delen = [`${aantal} adressen`];
       if (data.gebied) delen[0] += ` in ${data.gebied}`;
+      if (paginaAantal > 1) delen.push(`pagina ${data.pagina || pagina} van ${paginaAantal}`);
       if (data.bron) delen.push(data.bron);
       if (data.afgekapt) delen.push(data.totaal >= 400 ? "De lijst is afgekapt op 400 adressen." : "Er zijn meer plannen of vlakken dan deze lijst heeft doorzocht.");
-      status.textContent = delen.join(" ");
+      status.textContent = delen.join(" · ");
       if (invouwen && smal.matches) zetFilters(false);
       if (data.resultaten.length === 0) {
         const gekozen = termen.map((input) => input.parentElement.textContent.trim());
@@ -457,26 +504,15 @@
           : `${gekozen.slice(0, -1).join(", ")} of ${gekozen.at(-1)}`;
         const zinnen = [`Geen adressen gevonden waarvan het plan ${genoemd} noemt.`];
         if (data.geenVlak) zinnen.push("De landelijke kaart heeft voor deze gemeente geen vlak met die naam.");
+        resultaatFilter.hidden = true;
         lijst.innerHTML = `<p class="leeg">${zinnen.map(escapeHtml).join(" ")}</p>`;
         return;
       }
-      zichtbareAdressen = data.resultaten.map((item) => item.adres);
+      alleResultaten = data.resultaten;
       kopieerLijst.hidden = false;
-      lijst.innerHTML = data.resultaten.map((item) => `
-        <article class="kaart">
-          <div class="meta">
-            <span class="pill">${escapeHtml(item.bestemming || "plan")}</span>
-            <span>${escapeHtml(item.woonplaats || item.gemeente || "")}</span>
-          </div>
-          <h2>${escapeHtml(item.adres)}</h2>
-          <div class="acties">
-            <a href="https://omgevingswet.overheid.nl/regels-op-de-kaart/" target="_blank" rel="noopener">Regels op de kaart</a>
-            ${item.lat && item.lon ? `<a href="https://www.openstreetmap.org/directions?to=${item.lat}%2C${item.lon}" target="_blank" rel="noopener">Route</a>` : ""}
-            <button type="button" data-kopieer="${escapeHtml(item.adres)}">Kopieer adres</button>
-          </div>
-        </article>
-      `).join("");
-      toonPager(data.totaal, data.perPagina);
+      resultaatFilter.hidden = false;
+      pasAdresFilterToe();
+      toonPager(data.totaal, per);
     }
 
     function toonPager(totaal, perPagina) {
@@ -497,15 +533,22 @@
       pager.append(vorige, label, volgende);
     }
 
+    adresFilter.addEventListener("input", pasAdresFilterToe);
+
     kopieerLijst.addEventListener("click", async () => {
-      const tekst = zichtbareAdressen.join("\n");
+      kopieerLijst.textContent = "Bezig…";
       try {
-        await navigator.clipboard.writeText(tekst);
+        const query = params();
+        query.set("page", "1");
+        query.set("perPagina", "200");
+        const data = await leesJson(await fetch("/api/panden?" + query.toString()));
+        const tekst = (data.resultaten || []).map((item) => item.adres).filter(Boolean).join("\n");
+        await navigator.clipboard.writeText(tekst || zichtbareAdressen.join("\n"));
         kopieerLijst.textContent = "Gekopieerd";
       } catch (error) {
         kopieerLijst.textContent = "Kopiëren lukt niet";
       }
-      setTimeout(() => { kopieerLijst.textContent = "Kopieer adressen"; }, 1600);
+      setTimeout(() => { kopieerLijst.textContent = "Kopieer alle adressen"; }, 1600);
     });
 
     lijst.addEventListener("click", async (event) => {

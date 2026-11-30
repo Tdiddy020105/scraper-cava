@@ -37,7 +37,7 @@ const VOORGANGER = {
   "1992": ["0501", "0614"],
 };
 const provincieCache = new Map();
-const PAGE_SIZE = 15;
+const PAGE_SIZE = 50;
 const MAX_MATCHES = 1000;
 const ORIGIN_X = -285401.92;
 const ORIGIN_Y = 903401.92;
@@ -881,6 +881,8 @@ export async function zoek(params) {
   const gekozen = termen(params);
   if (!gekozen.length) return { fout: "Kies minstens één zoekterm." };
   const page = Math.max(1, Number.parseInt(params.page || "1", 10) || 1);
+  let pageSize = Number.parseInt(params.perPagina || String(PAGE_SIZE), 10) || PAGE_SIZE;
+  pageSize = Math.max(10, Math.min(200, pageSize));
   const [vak, fout] = await gebied(params);
   if (fout) return { fout };
   const sleutel = JSON.stringify({
@@ -962,11 +964,11 @@ export async function zoek(params) {
   const volgordeRaw = String(params.volgorde || "adres").trim();
   const volgorde = ["adres", "adres-desc", "woonplaats", "bestemming"].includes(volgordeRaw) ? volgordeRaw : "adres";
   const matches = sorteerAdressen(bundel.matches, volgorde);
-  const start = (page - 1) * PAGE_SIZE;
+  const start = (page - 1) * pageSize;
   return {
     totaal: matches.length,
     pagina: page,
-    perPagina: PAGE_SIZE,
+    perPagina: pageSize,
     afgekapt: bundel.afgekapt,
     gebied: vak.label,
     bestemming: gekozen,
@@ -974,6 +976,6 @@ export async function zoek(params) {
     geenVlak: bundel.geenVlak ?? geenVlak(vak, gekozen),
     bron: bundel.bron || "Vastgesteld bestemmingsplan via PDOK. Adressen uit de BAG.",
     activiteiten: bundel.loket?.activiteiten || [],
-    resultaten: matches.slice(start, start + PAGE_SIZE),
+    resultaten: matches.slice(start, start + pageSize),
   };
 }
