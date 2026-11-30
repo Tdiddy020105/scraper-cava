@@ -202,7 +202,7 @@
 <body>
   <header>
     <h1>Scraper</h1>
-    <p class="lead">Zoek adressen waar het plan logies, kamerverhuur of een andere bestemming noemt. Kies een gemeente, een plaats of een provincie.</p>
+    <p class="lead">Zoek adressen waar kamerverhuur (longstay), logies (shortstay) of huisvesting van arbeidsmigranten mag. Kies een gemeente, een plaats of een provincie.</p>
   </header>
   <main>
     <form id="zoek" class="is-dicht">
@@ -215,10 +215,10 @@
       </button>
       <div id="filters" class="filters">
         <div class="bestemmingen">
+          <label><input type="checkbox" name="term" value="kamerverhuur" checked>Kamerverhuur</label>
           <label><input type="checkbox" name="term" value="logies" checked>Logies</label>
           <label><input type="checkbox" name="term" value="hotel">Hotel</label>
-          <label><input type="checkbox" name="term" value="kamerverhuur" checked>Kamerverhuur</label>
-          <label><input type="checkbox" name="term" value="kamerbewoning">Kamerbewoning</label>
+          <label><input type="checkbox" name="term" value="arbeidsmigranten">Arbeidsmigranten</label>
           <label><input type="checkbox" name="term" value="horeca">Horeca</label>
         </div>
         <div class="grid">
@@ -256,7 +256,7 @@
           </label>
           <button class="primary" type="submit">Zoek</button>
         </div>
-        <p class="hint">Een plaats zoekt in een cirkel en gaat voor de gemeente. Zonder gekozen kilometer is die cirkel 2 km. Een provincie telt alleen als gemeente en plaats leeg zijn.</p>
+        <p class="hint">Kamerverhuur dekt ook kamerbewoning, onzelfstandige woonruimte en woningsplitsing. Logies dekt ook hotel, pension, shortstay en nachtverblijf. Een plaats zoekt in een cirkel en gaat voor de gemeente. Een provincie telt alleen als gemeente en plaats leeg zijn.</p>
       </div>
     </form>
     <div class="statusregel">
@@ -265,7 +265,7 @@
     </div>
     <div id="lijst"></div>
     <div id="pager" class="pager"></div>
-    <p class="note">Bron: het vastgestelde bestemmingsplan en de open BAG. Bij pandgegevens wordt het perceel opgezocht. Van organisaties kunnen openbare contactgegevens meekomen. Van particulieren wordt geen e-mail of telefoonnummer gezocht.</p>
+    <p class="note">Bron: Omgevingsloket (DSO) als er een sleutel is, plus bestemmingsplannen en de open BAG. Bij pandgegevens wordt het perceel opgezocht. Van organisaties kunnen openbare contactgegevens meekomen. Van particulieren wordt geen e-mail of telefoonnummer gezocht.</p>
   </main>
   <script>
     const form = document.querySelector("#zoek");
@@ -467,9 +467,11 @@
         return;
       }
       const aantal = data.totaal.toLocaleString("nl-NL");
-      const extra = data.afgekapt ? (data.totaal >= 400 ? "De lijst is afgekapt op 400 adressen." : "Er zijn meer plannen dan deze lijst heeft doorzocht.") : "";
-      const waar = data.gebied ? ` in ${data.gebied}` : "";
-      status.textContent = extra ? `${aantal} adressen${waar}. ${extra}` : `${aantal} adressen${waar}.`;
+      const delen = [`${aantal} adressen`];
+      if (data.gebied) delen[0] += ` in ${data.gebied}`;
+      if (data.bron) delen.push(data.bron);
+      if (data.afgekapt) delen.push(data.totaal >= 400 ? "De lijst is afgekapt op 400 adressen." : "Er zijn meer plannen of vlakken dan deze lijst heeft doorzocht.");
+      status.textContent = delen.join(" ");
       if (invouwen && smal.matches) zetFilters(false);
       if (data.resultaten.length === 0) {
         const gekozen = termen.map((input) => input.value);

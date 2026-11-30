@@ -1,0 +1,213 @@
+const PRESENT = "https://service.omgevingswet.overheid.nl/publiek/omgevingsdocumenten/api/presenteren/v8";
+const ONTSLUIT = "https://service.omgevingswet.overheid.nl/publiek/omgevingsinformatie/api/ontsluiten/v2";
+const GEO = "https://service.omgevingswet.overheid.nl/publiek/omgevingsdocumenten/api/geometrieopvragen/v1";
+const CRS = "http://www.opengis.net/def/crs/EPSG/0/28992";
+const USER_AGENT = "Scraper/0.3 (omgevingsloket en BAG)";
+const MAX_GEOS = 24;
+
+export const SYNONIEMEN = {
+  kamerverhuur: [
+    "kamerverhuur", "kamerbewoning", "kamergewijze bewoning", "kamergewijze",
+    "onzelfstandige bewoning", "onzelfstandige woonruimte", "onzelfstandig",
+    "meerdere huishoudens", "woningsplitsing", "longstay", "long stay",
+  ],
+  logies: [
+    "logies", "logiesverstrekkend", "nachtverblijf", "bedrijfsmatig nachtverblijf",
+    "zakelijk nachtverblijf", "hotel", "pension", "shortstay", "short stay", "slaapplaats",
+  ],
+  arbeidsmigranten: [
+    "arbeidsmigrant", "internationale werknemer", "internationale werknemers",
+    "huisvesting arbeidsmigranten", "huisvesting internationale",
+  ],
+  hotel: ["hotel", "slaapplaatsen in een hotel"],
+  kamerbewoning: [
+    "kamerbewoning", "kamergewijze bewoning", "kamergewijze",
+    "onzelfstandige bewoning", "onzelfstandige woonruimte", "onzelfstandig",
+  ],
+  horeca: ["horeca"],
+};
+
+const VERBOD = ["verbod", "uitgesloten", "niet toegestaan", "uit te sluiten"];
+
+export function heeftSleutel() {
+  return Boolean((process.env.DSO_API_KEY || "").trim());
+}
+
+export function zoekwoorden(gekozen) {
+  const woorden = [];
+  for (const term of gekozen) {
+    for (const woord of SYNONIEMEN[term] || [term]) {
+      if (!woorden.includes(woord)) woorden.push(woord);
+    }
+    if (!woorden.includes(term)) woorden.push(term);
+  }
+  return woorden;
+}
+
+export function pastBijNaam(naam, woorden) {
+  const tekst = String(naam || "").toLowerCase();
+  if (!tekst) return false;
+  if (VERBOD.some((woord) => tekst.includes(woord))) return false;
+  return woorden.some((woord) => tekst.includes(woord));
+}
+
+async function call(url, { method = "GET", payload = null, accept = "application/hal+json", timeout = 8000 } = {}) {
+  const key = (process.env.DSO_API_KEY || "").trim();
+  if (!key) return [401, { title: "Geen DSO_API_KEY" }];
+  const headers = { "x-api-key": key, Accept: accept, "User-Agent": USER_AGENT };
+  const init = { method, headers, signal: AbortSignal.timeout(timeout) };
+  if (payload != null) {
+    headers["Content-Type"] = "application/json";
+    headers["Content-Crs"] = CRS;
+    init.body = JSON.stringify(payload);
+  }
+  try {
+    const response = await fetch(url, init);
+    const text = await response.text();
+    let data = {};
+    try { data = text ? JSON.parse(text) : {}; } catch { data = { detail: text.slice(0, 400) }; }
+    return [response.status, data];
+  } catch {
+    return [0, { detail: "timeout" }];
+  }
+}
+
+async function planUri(vak) {
+  const label = String(vak.gemeente || vak.label || "").split("·")[0].trim();
+  if (!label) return null;
+  const query = new URLSearchParams({ _find: `Omgevingsplan ${label}`, limiet: "8" });
+  const [status, data] = await call(`${ONTSLUIT}/documenten/_suggereer?${query}`);
+  if (status !== 200 || !data || typeof data !== "object") {
+    const code = vak.code || "";
+    return /^\d{4}$/.test(code) ? `_akn_nl_act_gm${code}_2020_omgevingsplan` : null;
+  }
+  for (const item of data._embedded?.suggesties || []) {
+    if (String(item.type || "").toLowerCase() !== "omgevingsplan") continue;
+    if (item.isOntwerp) continue;
+    if (item.uriIdentificatie) return item.uriIdentificatie;
+  }
+  return null;
+}
+
+function isAmbtsgebied(loc) {
+  const soort = String(loc.locatieType || "").toLowerCase();
+  const noemer = String(loc.noemer || "").toLowerCase();
+  return soort.includes("ambtsgebied") || noemer.includes("ambtsgebied");
+}
+
+function bladGeometrieen(locId, locs, gezien = new Set()) {
+  if (gezien.has(locId)) return [];
+  gezien.add(locId);
+  const loc = locs.get(locId) || {};
+  if (isAmbtsgebied(loc)) return [];
+  if (loc.geometrieIdentificatie) return [String(loc.geometrieIdentificatie)];
+  const gevonden = [];
+  for (const ref of loc.locatieRefs || []) {
+    for (const gid of bladGeometrieen(String(ref), locs, gezien)) {
+      if (!gevonden.includes(gid)) gevonden.push(gid);
+    }
+  }
+  return gevonden;
+}
+
+function spreidIds(ids, limiet) {
+  if (ids.length <= limiet) return ids;
+  const stap = ids.length / limiet;
+  return Array.from({ length: limiet }, (_, index) => ids[Math.min(ids.length - 1, Math.floor((index + 0.5) * stap))]);
+}
+
+function ringenUitGeo(geometry) {
+  if (!geometry) return [];
+  const soort = geometry.type;
+  const coords = geometry.coordinates || [];
+  const rings = [];
+  if (soort === "Polygon") {
+    for (const ring of coords) rings.push(ring.map(([x, y]) => [Number(x), Number(y)]));
+  } else if (soort === "MultiPolygon") {
+    for (const poly of coords) {
+      for (const ring of poly) rings.push(ring.map(([x, y]) => [Number(x), Number(y)]));
+    }
+  }
+  return rings.filter((ring) => ring.length >= 3);
+}
+
+async function haalGeometrie(gid) {
+  const url = `${GEO}/geometrieen/${encodeURIComponent(gid)}?crs=${encodeURIComponent(CRS)}`;
+  const [status, data] = await call(url, { accept: "application/geo+json", timeout: 8000 });
+  if (status !== 200 || !data || typeof data !== "object") return [];
+  if (data.type === "Polygon" || data.type === "MultiPolygon") return ringenUitGeo(data);
+  return ringenUitGeo(data.geometry || {});
+}
+
+async function vlakkenUitAnnotaties(data, woorden, planUriId) {
+  const acts = data.activiteiten || [];
+  const gebieden = data.gebiedsaanwijzingen || [];
+  const regels = data.regelsVoorIedereen || [];
+  const locs = new Map((data.locaties || []).filter((loc) => loc.identificatie).map((loc) => [String(loc.identificatie), loc]));
+  const matchedActs = acts.filter((act) => pastBijNaam(act.naam || "", woorden));
+  const matchedIds = new Set(matchedActs.map((act) => String(act.identificatie)).filter(Boolean));
+  const meta = {
+    plan: planUriId,
+    activiteiten: matchedActs.map((act) => String(act.naam || "")),
+    alleen_ambtsgebied: false,
+    plan_gevonden: true,
+  };
+  const geoNamen = new Map();
+  let ambts = 0;
+  for (const regel of regels) {
+    for (const aand of regel.activiteitLocatieaanduidingen || []) {
+      if (!matchedIds.has(String(aand.activiteitRef || ""))) continue;
+      const kwal = String(aand.activiteitregelkwalificatie?.waarde || "").toLowerCase();
+      if (VERBOD.some((woord) => kwal.includes(woord))) continue;
+      const actNaam = matchedActs.find((act) => String(act.identificatie) === String(aand.activiteitRef))?.naam || "activiteit";
+      for (const ref of aand.locatieRefs || []) {
+        const loc = locs.get(String(ref)) || {};
+        if (isAmbtsgebied(loc)) {
+          ambts += 1;
+          continue;
+        }
+        for (const gid of bladGeometrieen(String(ref), locs)) {
+          if (!geoNamen.has(gid)) geoNamen.set(gid, actNaam);
+        }
+      }
+    }
+  }
+  for (const gebied of gebieden) {
+    if (!pastBijNaam(gebied.naam || "", woorden)) continue;
+    const naam = gebied.naam || "gebied";
+    for (const ref of gebied.locatieRefs || []) {
+      const loc = locs.get(String(ref)) || {};
+      if (isAmbtsgebied(loc)) {
+        ambts += 1;
+        continue;
+      }
+      for (const gid of bladGeometrieen(String(ref), locs)) {
+        if (!geoNamen.has(gid)) geoNamen.set(gid, naam);
+      }
+    }
+  }
+  meta.alleen_ambtsgebied = Boolean(ambts) && geoNamen.size === 0;
+  const ids = [...geoNamen.keys()];
+  const afgekapt = ids.length > MAX_GEOS;
+  const gekozenIds = spreidIds(ids, MAX_GEOS);
+  const resultaten = await Promise.all(gekozenIds.map(async (gid) => {
+    const rings = await haalGeometrie(gid);
+    if (!rings.length) return null;
+    return { naam: geoNamen.get(gid), categorie: "omgevingsplan", plan: planUriId, ringen: rings };
+  }));
+  meta.afgekapt = afgekapt;
+  meta.geometrieen = ids.length;
+  return [resultaten.filter(Boolean), meta];
+}
+
+export async function vlakken(vak, gekozen) {
+  if (!heeftSleutel()) return [null, { fout: "Geen DSO_API_KEY" }];
+  if (vak.provincie) return [null, { reden: "provincie" }];
+  const uri = await planUri(vak);
+  if (!uri) return [null, { reden: "geen_plan" }];
+  const [status, data] = await call(`${PRESENT}/regelingen/${uri}/regeltekstannotaties`, { timeout: 9000 });
+  if (status === 401 || status === 403) return [null, { fout: "De DSO-sleutel wordt geweigerd." }];
+  if (status !== 200 || !data || typeof data !== "object") return [null, { reden: "annotaties", status }];
+  const woorden = zoekwoorden(gekozen).map((woord) => woord.toLowerCase());
+  return vlakkenUitAnnotaties(data, woorden, uri);
+}

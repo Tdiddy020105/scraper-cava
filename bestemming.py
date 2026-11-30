@@ -1,8 +1,7 @@
-"""Adressen zoeken op een logiesbestemming in een gekozen regio.
+"""Adressen zoeken op logies of kamerverhuur in een gekozen regio.
 
-De vlakken komen uit de open bestemmingsplankaart van PDOK (halfjaarlijks
-bijgewerkt). De adressen komen uit de BAG. Een nieuw omgevingsplan dat het
-bestemmingsplan heeft vervangen staat niet in deze kaart.
+Eerst het Omgevingsloket (DSO) als DSO_API_KEY gezet is. Anders, of als
+aanvulling, de open bestemmingsplankaart van PDOK. Adressen komen uit de BAG.
 """
 
 from __future__ import annotations
@@ -18,7 +17,9 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-USER_AGENT = "Scraper/0.2 (bestemming en BAG)"
+import loket as loketbron
+
+USER_AGENT = "Scraper/0.3 (bestemming, omgevingsloket en BAG)"
 WMS = "https://service.pdok.nl/kadaster/plu/wms/v1_0"
 TILES = "https://service.pdok.nl/omgevingswet/ruimtelijkeplannen/api/v1_0/plannen"
 LOCATIE = "https://api.pdok.nl/bzk/locatieserver/search/v3_1/free"
@@ -56,7 +57,7 @@ PAGE_SIZE = 15
 MAX_MATCHES = 400
 ORIGIN_X = -285401.92
 ORIGIN_Y = 903401.92
-TERMS = ("logies", "hotel", "kamerverhuur", "kamerbewoning", "horeca")
+TERMS = ("kamerverhuur", "logies", "hotel", "arbeidsmigranten", "kamerbewoning", "horeca")
 PLAN_TYPES = {"bestemmingsplan", "wijzigingsplan", "uitwerkingsplan", "beheersverordening", "inpassingsplan"}
 PLAN_ID = re.compile(r"NL\.IMRO\.\d{4}\.[A-Za-z0-9]+-[A-Za-z0-9]+")
 _cache: dict[str, tuple[float, dict]] = {}
@@ -352,7 +353,8 @@ def plan_hoort(plan_id: str, codes: set[str]) -> bool:
 
 
 def geen_vlak(vak: dict, gekozen: list[str]) -> bool:
-    if not all(term in {"kamerverhuur", "kamerbewoning"} for term in gekozen):
+    kamer = {"kamerverhuur", "kamerbewoning", "arbeidsmigranten"}
+    if not all(term in kamer for term in gekozen):
         return False
     if vak.get("provincie"):
         return not any(plannen_uit_index(code, gekozen) for code in vak.get("codes") or [])
@@ -370,12 +372,7 @@ def termen(params: dict) -> list[str]:
 
 
 def past_bij(naam: str, gekozen: list[str]) -> bool:
-    tekst = (naam or "").casefold()
-    if not tekst:
-        return False
-    if any(woord in tekst for woord in ("verbod", "uitgesloten", "niet toegestaan", "uit te sluiten")):
-        return False
-    return any(woord in tekst for woord in gekozen)
+    return loketbron.past_bij_naam(naam, [woord.casefold() for woord in loketbron.zoekwoorden(gekozen)])
 
 
 def plannen(vak: dict, max_zijde: int | None = None) -> list[str]:
@@ -847,13 +844,28 @@ def zoek(params: dict) -> dict:
     vak, fout = gebied(params)
     if fout:
         return {"fout": fout}
-    sleutel = json.dumps({"vak": {k: round(v, 1) if isinstance(v, float) else v for k, v in vak.items()}, "termen": gekozen}, sort_keys=True)
+    sleutel = json.dumps(
+        {
+            "vak": {k: round(v, 1) if isinstance(v, float) else v for k, v in vak.items()},
+            "termen": gekozen,
+            "loket": loketbron.heeft_sleutel(),
+        },
+        sort_keys=True,
+    )
     nu = time.time()
     gecached = _cache.get(sleutel)
     if gecached and nu - gecached[0] < 600:
         bundel = gecached[1]
     else:
         try:
+            loket_vlakken: list[dict] = []
+            loket_meta: dict = {}
+            if loketbron.heeft_sleutel() and not vak.get("provincie"):
+                gevonden, loket_meta = loketbron.vlakken(vak, gekozen)
+                if loket_meta.get("fout"):
+                    return {"fout": loket_meta["fout"]}
+                if gevonden is not None:
+                    loket_vlakken = [vlak for vlak in gevonden if overlapt(vlak, vak)]
             if vak.get("provincie"):
                 if "horeca" in gekozen and any(term != "horeca" for term in gekozen):
                     uit_index, meer = plannen_van_provincie(vak["codes"], [term for term in gekozen if term != "horeca"], 16)
@@ -872,13 +884,38 @@ def zoek(params: dict) -> dict:
                 uit_index = plannen_uit_index(vak.get("code") or "", gekozen)
                 plan_ids = list(dict.fromkeys(uit_index + plannen(vak)))
                 meer = False
-            vlak_lijst = [vlak for vlak in vlakken(plan_ids, vak, gekozen, set(uit_index)) if overlapt(vlak, vak)]
+            imro_vlakken = [vlak for vlak in vlakken(plan_ids, vak, gekozen, set(uit_index)) if overlapt(vlak, vak)]
+            # Loket eerst; IMRO vult aan als er nog ruimte is.
+            gezien = {(round(vlak["ringen"][0][0][0]), round(vlak["ringen"][0][0][1]), vlak["naam"]) for vlak in loket_vlakken if vlak.get("ringen")}
+            vlak_lijst = list(loket_vlakken)
+            for vlak in imro_vlakken:
+                if not vlak.get("ringen"):
+                    continue
+                merk = (round(vlak["ringen"][0][0][0]), round(vlak["ringen"][0][0][1]), vlak["naam"])
+                if merk in gezien:
+                    continue
+                gezien.add(merk)
+                vlak_lijst.append(vlak)
             matches, afgekapt = adressen(vlak_lijst, vak, gekozen) if vlak_lijst else ([], False)
-            afgekapt = afgekapt or len(vlak_lijst) > 80 or meer
+            afgekapt = afgekapt or len(vlak_lijst) > 80 or meer or bool(loket_meta.get("afgekapt"))
         except (urllib.error.URLError, json.JSONDecodeError, TimeoutError):
             return {"fout": "De bestemmingskaart of de BAG antwoordt niet."}
         matches.sort(key=lambda item: item["adres"])
-        bundel = {"matches": matches, "afgekapt": afgekapt, "plannen": len(plan_ids), "vlakken": len(vlak_lijst)}
+        bronnen = []
+        if loket_vlakken:
+            bronnen.append("Omgevingsloket (DSO)")
+        if imro_vlakken:
+            bronnen.append("bestemmingsplan PDOK")
+        bron = (" + ".join(bronnen) if bronnen else "Omgevingsloket of bestemmingsplan") + ". Adressen uit de BAG."
+        bundel = {
+            "matches": matches,
+            "afgekapt": afgekapt,
+            "plannen": len(plan_ids),
+            "vlakken": len(vlak_lijst),
+            "bron": bron,
+            "loket": loket_meta,
+            "geenVlak": (not vlak_lijst) and (geen_vlak(vak, gekozen) or bool(loket_meta.get("alleen_ambtsgebied"))),
+        }
         if len(_cache) > 12:
             _cache.clear()
         _cache[sleutel] = (nu, bundel)
@@ -891,7 +928,8 @@ def zoek(params: dict) -> dict:
         "afgekapt": bundel["afgekapt"],
         "gebied": vak["label"],
         "bestemming": gekozen,
-        "geenVlak": geen_vlak(vak, gekozen),
-        "bron": "Vastgesteld bestemmingsplan via PDOK, halfjaarlijks bijgewerkt. Adressen uit de BAG.",
+        "geenVlak": bundel.get("geenVlak", geen_vlak(vak, gekozen)),
+        "bron": bundel.get("bron", "Vastgesteld bestemmingsplan via PDOK. Adressen uit de BAG."),
+        "activiteiten": (bundel.get("loket") or {}).get("activiteiten") or [],
         "resultaten": matches[start:start + PAGE_SIZE],
     }

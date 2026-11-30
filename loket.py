@@ -1,0 +1,287 @@
+"""Adressen zoeken via het Omgevingsloket (DSO Presenteren + geometrie)."""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import urllib.error
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+import contact as contactbron
+
+PRESENT = "https://service.omgevingswet.overheid.nl/publiek/omgevingsdocumenten/api/presenteren/v8"
+ONTSLUIT = "https://service.omgevingswet.overheid.nl/publiek/omgevingsinformatie/api/ontsluiten/v2"
+GEO = "https://service.omgevingswet.overheid.nl/publiek/omgevingsdocumenten/api/geometrieopvragen/v1"
+CRS = "http://www.opengis.net/def/crs/EPSG/0/28992"
+USER_AGENT = "Scraper/0.3 (omgevingsloket en BAG)"
+MAX_GEOS = 80
+
+# Groepen in de UI → woorden die in activiteit- of aanduidingsnamen mogen staan.
+SYNONIEMEN = {
+    "kamerverhuur": (
+        "kamerverhuur",
+        "kamerbewoning",
+        "kamergewijze bewoning",
+        "kamergewijze",
+        "onzelfstandige bewoning",
+        "onzelfstandige woonruimte",
+        "onzelfstandig",
+        "meerdere huishoudens",
+        "woningsplitsing",
+        "longstay",
+        "long stay",
+    ),
+    "logies": (
+        "logies",
+        "logiesverstrekkend",
+        "nachtverblijf",
+        "bedrijfsmatig nachtverblijf",
+        "zakelijk nachtverblijf",
+        "hotel",
+        "pension",
+        "shortstay",
+        "short stay",
+        "slaapplaats",
+    ),
+    "arbeidsmigranten": (
+        "arbeidsmigrant",
+        "internationale werknemer",
+        "internationale werknemers",
+        "huisvesting arbeidsmigranten",
+        "huisvesting internationale",
+    ),
+    "hotel": ("hotel", "slaapplaatsen in een hotel"),
+    "kamerbewoning": (
+        "kamerbewoning",
+        "kamergewijze bewoning",
+        "kamergewijze",
+        "onzelfstandige bewoning",
+        "onzelfstandige woonruimte",
+        "onzelfstandig",
+    ),
+    "horeca": ("horeca",),
+}
+
+VERBOD = ("verbod", "uitgesloten", "niet toegestaan", "uit te sluiten")
+
+
+def heeft_sleutel() -> bool:
+    return bool(contactbron.env("DSO_API_KEY"))
+
+
+def zoekwoorden(gekozen: list[str]) -> list[str]:
+    woorden: list[str] = []
+    for term in gekozen:
+        for woord in SYNONIEMEN.get(term, (term,)):
+            if woord not in woorden:
+                woorden.append(woord)
+        if term not in woorden:
+            woorden.append(term)
+    return woorden
+
+
+def past_bij_naam(naam: str, woorden: list[str]) -> bool:
+    tekst = (naam or "").casefold()
+    if not tekst:
+        return False
+    if any(woord in tekst for woord in VERBOD):
+        return False
+    return any(woord in tekst for woord in woorden)
+
+
+def _call(url: str, method: str = "GET", payload=None, accept: str = "application/hal+json", timeout: int = 45) -> tuple[int, object]:
+    key = contactbron.env("DSO_API_KEY")
+    if not key:
+        return 401, {"title": "Geen DSO_API_KEY"}
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    headers = {
+        "x-api-key": key,
+        "Accept": accept,
+        "User-Agent": USER_AGENT,
+    }
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+        headers["Content-Crs"] = CRS
+    request = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read()
+            return response.status, json.loads(raw.decode("utf-8")) if raw else {}
+    except urllib.error.HTTPError as error:
+        body = error.read().decode("utf-8", errors="replace")
+        try:
+            return error.code, json.loads(body)
+        except json.JSONDecodeError:
+            return error.code, {"detail": body[:400]}
+    except (urllib.error.URLError, TimeoutError):
+        return 0, {"detail": "timeout"}
+
+
+def plan_uri(vak: dict) -> str | None:
+    label = (vak.get("gemeente") or vak.get("label") or "").split("·")[0].strip()
+    if not label:
+        return None
+    query = urllib.parse.urlencode({"_find": f"Omgevingsplan {label}", "limiet": "8"})
+    status, data = _call(f"{ONTSLUIT}/documenten/_suggereer?{query}")
+    if status != 200 or not isinstance(data, dict):
+        code = vak.get("code") or ""
+        if re.fullmatch(r"\d{4}", code or ""):
+            return f"_akn_nl_act_gm{code}_2020_omgevingsplan"
+        return None
+    for item in ((data.get("_embedded") or {}).get("suggesties") or []):
+        if str(item.get("type") or "").casefold() != "omgevingsplan":
+            continue
+        if item.get("isOntwerp"):
+            continue
+        uri = item.get("uriIdentificatie") or ""
+        if uri:
+            return uri
+    return None
+
+
+def is_ambtsgebied(loc: dict) -> bool:
+    soort = str(loc.get("locatieType") or "").casefold()
+    noemer = str(loc.get("noemer") or "").casefold()
+    return "ambtsgebied" in soort or "ambtsgebied" in noemer
+
+
+def blad_geometrieen(loc_id: str, locs: dict[str, dict], gezien: set[str] | None = None) -> list[str]:
+    gezien = gezien if gezien is not None else set()
+    if loc_id in gezien:
+        return []
+    gezien.add(loc_id)
+    loc = locs.get(loc_id) or {}
+    if is_ambtsgebied(loc):
+        return []
+    gid = loc.get("geometrieIdentificatie")
+    if gid:
+        return [str(gid)]
+    gevonden = []
+    for ref in loc.get("locatieRefs") or []:
+        for gid in blad_geometrieen(str(ref), locs, gezien):
+            if gid not in gevonden:
+                gevonden.append(gid)
+    return gevonden
+
+
+def spreid_ids(ids: list[str], limiet: int) -> list[str]:
+    if len(ids) <= limiet:
+        return ids
+    stap = len(ids) / limiet
+    return [ids[min(len(ids) - 1, int((index + 0.5) * stap))] for index in range(limiet)]
+
+
+def ringen_uit_geo(geometry: dict) -> list[list[tuple[float, float]]]:
+    if not geometry:
+        return []
+    soort = geometry.get("type")
+    coords = geometry.get("coordinates") or []
+    rings: list[list[tuple[float, float]]] = []
+    if soort == "Polygon":
+        for ring in coords:
+            rings.append([(float(x), float(y)) for x, y in ring])
+    elif soort == "MultiPolygon":
+        for poly in coords:
+            for ring in poly:
+                rings.append([(float(x), float(y)) for x, y in ring])
+    return [ring for ring in rings if len(ring) >= 3]
+
+
+def haal_geometrie(gid: str) -> list[list[tuple[float, float]]]:
+    url = f"{GEO}/geometrieen/{urllib.parse.quote(gid)}?crs={urllib.parse.quote(CRS, safe='')}"
+    status, data = _call(url, accept="application/geo+json", timeout=30)
+    if status != 200 or not isinstance(data, dict):
+        return []
+    if data.get("type") in ("Polygon", "MultiPolygon"):
+        return ringen_uit_geo(data)
+    return ringen_uit_geo(data.get("geometry") or {})
+
+
+def vlakken_uit_annotaties(data: dict, woorden: list[str], plan_uri_id: str) -> tuple[list[dict], dict]:
+    acts = data.get("activiteiten") or []
+    gebieden = data.get("gebiedsaanwijzingen") or []
+    regels = data.get("regelsVoorIedereen") or []
+    locs = {str(loc.get("identificatie")): loc for loc in data.get("locaties") or [] if loc.get("identificatie")}
+    matched_acts = [act for act in acts if past_bij_naam(str(act.get("naam") or ""), woorden)]
+    matched_ids = {str(act.get("identificatie")) for act in matched_acts if act.get("identificatie")}
+    meta = {
+        "plan": plan_uri_id,
+        "activiteiten": [str(act.get("naam") or "") for act in matched_acts],
+        "alleen_ambtsgebied": False,
+        "plan_gevonden": True,
+    }
+    geo_namen: dict[str, str] = {}
+    ambts = 0
+    for regel in regels:
+        for aand in regel.get("activiteitLocatieaanduidingen") or []:
+            if str(aand.get("activiteitRef") or "") not in matched_ids:
+                continue
+            kwal = str((aand.get("activiteitregelkwalificatie") or {}).get("waarde") or "").casefold()
+            if any(woord in kwal for woord in VERBOD):
+                continue
+            act_naam = next(
+                (str(act.get("naam") or "") for act in matched_acts if str(act.get("identificatie")) == str(aand.get("activiteitRef"))),
+                "activiteit",
+            )
+            for ref in aand.get("locatieRefs") or []:
+                loc = locs.get(str(ref)) or {}
+                if is_ambtsgebied(loc):
+                    ambts += 1
+                    continue
+                for gid in blad_geometrieen(str(ref), locs):
+                    if gid not in geo_namen:
+                        geo_namen[gid] = act_naam
+    for gebied in gebieden:
+        if not past_bij_naam(str(gebied.get("naam") or ""), woorden):
+            continue
+        naam = str(gebied.get("naam") or "gebied")
+        for ref in gebied.get("locatieRefs") or []:
+            loc = locs.get(str(ref)) or {}
+            if is_ambtsgebied(loc):
+                ambts += 1
+                continue
+            for gid in blad_geometrieen(str(ref), locs):
+                if gid not in geo_namen:
+                    geo_namen[gid] = naam
+    meta["alleen_ambtsgebied"] = bool(ambts) and not geo_namen
+    ids = list(geo_namen)
+    afgekapt = len(ids) > MAX_GEOS
+    gekozen_ids = spreid_ids(ids, MAX_GEOS)
+    vlakken = []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        taken = {pool.submit(haal_geometrie, gid): gid for gid in gekozen_ids}
+        for taak in as_completed(taken):
+            gid = taken[taak]
+            rings = taak.result()
+            if not rings:
+                continue
+            vlakken.append({
+                "naam": geo_namen[gid],
+                "categorie": "omgevingsplan",
+                "plan": plan_uri_id,
+                "ringen": rings,
+            })
+    meta["afgekapt"] = afgekapt or len(ids) > len(gekozen_ids)
+    meta["geometrieen"] = len(ids)
+    return vlakken, meta
+
+
+def vlakken(vak: dict, gekozen: list[str]) -> tuple[list[dict] | None, dict]:
+    """Geef vlakken uit het omgevingsplan, of None als het loket niet bruikbaar is."""
+    if not heeft_sleutel():
+        return None, {"fout": "Geen DSO_API_KEY"}
+    if vak.get("provincie"):
+        return None, {"reden": "provincie"}
+    uri = plan_uri(vak)
+    if not uri:
+        return None, {"reden": "geen_plan"}
+    status, data = _call(f"{PRESENT}/regelingen/{uri}/regeltekstannotaties", timeout=55)
+    if status == 401 or status == 403:
+        return None, {"fout": "De DSO-sleutel wordt geweigerd."}
+    if status != 200 or not isinstance(data, dict):
+        return None, {"reden": "annotaties", "status": status}
+    woorden = [woord.casefold() for woord in zoekwoorden(gekozen)]
+    return vlakken_uit_annotaties(data, woorden, uri)
