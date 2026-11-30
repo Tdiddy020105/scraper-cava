@@ -160,8 +160,10 @@ def gebied(params: dict) -> tuple[dict | None, str | None]:
         if lat is None:
             return None, "Die plaats heeft geen kaartpunt."
         kilometers = straal if straal > 0 else 2
-        if kilometers > 15:
-            kilometers = 15
+        if kilometers < 1:
+            kilometers = 1
+        if kilometers > 25:
+            kilometers = 25
         x, y = wgs_naar_rd(lat, lon)
         meters = kilometers * 1000
         return {

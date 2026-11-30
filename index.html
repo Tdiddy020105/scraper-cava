@@ -262,13 +262,8 @@
           <label>Plaats
             <input id="plaats" name="plaats" placeholder="Utrecht" autocomplete="off">
           </label>
-          <label>Straal
-            <select id="straal" name="straal">
-              <option value="">2 km</option>
-              <option value="5">5 km</option>
-              <option value="10">10 km</option>
-              <option value="15">15 km</option>
-            </select>
+          <label>Straal (km)
+            <input id="straal" name="straal" type="number" min="1" max="25" step="1" value="2" placeholder="2">
           </label>
           <label>Volgorde
             <select id="volgorde" name="volgorde">
@@ -280,7 +275,7 @@
           </label>
           <button class="primary" type="submit">Zoek</button>
         </div>
-        <p class="hint">Een plaats zoekt in een cirkel en gaat voor de gemeente. Een provincie telt alleen als gemeente en plaats leeg zijn.</p>
+        <p class="hint">Een plaats zoekt in een cirkel (straal 1–25 km) en gaat voor de gemeente. Een provincie telt alleen als gemeente en plaats leeg zijn.</p>
       </div>
     </form>
     <div class="statusregel">
@@ -323,8 +318,8 @@
       const plaats = veld("plaats");
       const provincie = veld("provincie");
       if (plaats) {
-        const straal = document.querySelector("#straal").selectedOptions[0].textContent;
-        delen.push(`${plaats} · ${straal}`);
+        const straal = veld("straal") || "2";
+        delen.push(`${plaats} · ${straal} km`);
       } else if (gemeenteNaam) delen.push(gemeenteNaam);
       else if (provincie) delen.push(provincie);
       const volgorde = document.querySelector("#volgorde").selectedOptions[0].textContent;

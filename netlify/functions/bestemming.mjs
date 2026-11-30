@@ -140,7 +140,9 @@ async function gebied(params) {
     if (!doc) return [null, "Die plaats is niet gevonden."];
     const pair = punt(doc.centroide_ll);
     if (!pair) return [null, "Die plaats heeft geen kaartpunt."];
-    const kilometers = straal > 0 ? Math.min(straal, 15) : 2;
+    let kilometers = straal > 0 ? straal : 2;
+    if (kilometers < 1) kilometers = 1;
+    if (kilometers > 25) kilometers = 25;
     const [x, y] = wgsNaarRd(pair[1], pair[0]);
     const meters = kilometers * 1000;
     return [{
