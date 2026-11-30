@@ -745,23 +745,19 @@ function wilBagLogies(gekozen) {
   return buckets.has("logies") || buckets.has("hotel");
 }
 
-async function bagLogiesAdressen(vak) {
-  let url = `${BAG_VBO}?${new URLSearchParams({
-    bbox: `${vak.minx},${vak.miny},${vak.maxx},${vak.maxy}`,
-    "bbox-crs": "http://www.opengis.net/def/crs/EPSG/0/28992",
-    crs: "http://www.opengis.net/def/crs/EPSG/0/28992",
-    limit: "100",
-    gebruiksdoel: "logiesfunctie",
-  }).toString().replace(/%2C/g, ",").replace(/%3A/g, ":")}`;
+async function bagVboPaginas(startUrl, vak, alleenLogiesTekst) {
   const code = String(vak.code || "");
   const gemeenten = new Set((vak.gemeenten || []).map((naam) => String(naam).trim().toLowerCase()).filter(Boolean));
   if (vak.gemeente) gemeenten.add(String(vak.gemeente).trim().toLowerCase());
   const gevonden = [];
+  let url = startUrl;
   for (let page = 0; page < 8; page += 1) {
-    const [status, data] = await fetchJson(url, 35000);
+    const [status, data] = await fetchJson(url, 20000);
     if (status !== 200 || !data) break;
     for (const feature of data.features || []) {
       const props = feature.properties || {};
+      const doel = String(props.gebruiksdoel || "").toLowerCase();
+      if (alleenLogiesTekst && !doel.includes("logies")) continue;
       const bronCode = String(props.bronhouder_identificatie || "");
       const bronNaam = String(props.bronhouder_naam || "").trim().toLowerCase();
       if (code && bronCode && bronCode !== code) continue;
@@ -790,6 +786,41 @@ async function bagLogiesAdressen(vak) {
     url = volgende;
   }
   return gevonden;
+}
+
+async function bagLogiesAdressen(vak) {
+  const basis = {
+    "bbox-crs": "http://www.opengis.net/def/crs/EPSG/0/28992",
+    crs: "http://www.opengis.net/def/crs/EPSG/0/28992",
+    limit: "100",
+  };
+  const qs = (extra) => `${BAG_VBO}?${new URLSearchParams({ ...basis, ...extra }).toString().replace(/%2C/g, ",").replace(/%3A/g, ":")}`;
+  const resultaten = new Map();
+  for (const item of await bagVboPaginas(qs({
+    bbox: `${vak.minx},${vak.miny},${vak.maxx},${vak.maxy}`,
+    gebruiksdoel: "logiesfunctie",
+  }), vak, false)) {
+    resultaten.set(item.adres, item);
+  }
+  const breedte = Math.max(vak.maxx - vak.minx, 1);
+  const hoogte = Math.max(vak.maxy - vak.miny, 1);
+  const kolommen = Math.min(8, Math.max(1, Math.ceil(breedte / 2000)));
+  const rijen = Math.min(8, Math.max(1, Math.ceil(hoogte / 2000)));
+  const vakken = [];
+  for (let kolom = 0; kolom < kolommen; kolom += 1) {
+    for (let rij = 0; rij < rijen; rij += 1) {
+      const minx = vak.minx + (kolom * breedte) / kolommen;
+      const maxx = vak.minx + ((kolom + 1) * breedte) / kolommen;
+      const miny = vak.miny + (rij * hoogte) / rijen;
+      const maxy = vak.miny + ((rij + 1) * hoogte) / rijen;
+      vakken.push({ minx, miny, maxx, maxy });
+    }
+  }
+  const batches = await pool(vakken, 4, (cel) => bagVboPaginas(qs({
+    bbox: `${cel.minx},${cel.miny},${cel.maxx},${cel.maxy}`,
+  }), vak, true));
+  for (const item of batches.flat()) resultaten.set(item.adres, item);
+  return [...resultaten.values()];
 }
 
 async function adressen(vlakLijst, vak, gekozen = []) {

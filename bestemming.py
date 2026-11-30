@@ -851,27 +851,40 @@ def wil_bag_logies(gekozen: list[str]) -> bool:
     return bool(buckets & {"logies", "hotel"})
 
 
-def bag_logies_adressen(vak: dict) -> list[dict]:
-    """Adressen met BAG-gebruiksdoel logiesfunctie in het zoekgebied."""
-    url = BAG_VBO + "?" + urllib.parse.urlencode({
-        "bbox": f"{vak['minx']},{vak['miny']},{vak['maxx']},{vak['maxy']}",
-        "bbox-crs": "http://www.opengis.net/def/crs/EPSG/0/28992",
-        "crs": "http://www.opengis.net/def/crs/EPSG/0/28992",
-        "limit": "100",
-        "gebruiksdoel": "logiesfunctie",
-    }, safe=",:")
+def _bag_vbo_item(props: dict, x: float, y: float) -> dict | None:
+    adres = adres_tekst(props)
+    if not adres:
+        return None
+    lat, lon = rd_naar_wgs(x, y)
+    return {
+        "adres": adres,
+        "bestemming": "BAG logiesfunctie",
+        "soort": "gebruiksdoel",
+        "plan": "",
+        "lat": round(lat, 6),
+        "lon": round(lon, 6),
+        "gemeente": props.get("bronhouder_naam") or "",
+        "woonplaats": props.get("woonplaats_naam") or "",
+    }
+
+
+def _bag_vbo_paginas(url: str, vak: dict, alleen_logies_tekst: bool) -> list[dict]:
     code = str(vak.get("code") or "")
     gemeenten = {naam.strip().casefold() for naam in (vak.get("gemeenten") or []) if naam}
     if vak.get("gemeente"):
         gemeenten.add(vak["gemeente"].strip().casefold())
     gevonden = []
-    for _ in range(8):
-        status, raw = fetch(url, "application/geo+json", 35)
+    huidig = url
+    for _ in range(12):
+        status, raw = fetch(huidig, "application/geo+json", 35)
         if status != 200 or not raw:
             break
         data = json.loads(raw.decode("utf-8"))
         for feature in data.get("features") or []:
             props = feature.get("properties") or {}
+            doel = str(props.get("gebruiksdoel") or "").casefold()
+            if alleen_logies_tekst and "logies" not in doel:
+                continue
             bron_code = str(props.get("bronhouder_identificatie") or "")
             bron_naam = (props.get("bronhouder_naam") or "").strip().casefold()
             if code and bron_code and bron_code != code:
@@ -887,25 +900,52 @@ def bag_logies_adressen(vak: dict) -> list[dict]:
                     continue
             if not (vak["minx"] <= x <= vak["maxx"] and vak["miny"] <= y <= vak["maxy"]):
                 continue
-            adres = adres_tekst(props)
-            if not adres:
-                continue
-            lat, lon = rd_naar_wgs(x, y)
-            gevonden.append({
-                "adres": adres,
-                "bestemming": "BAG logiesfunctie",
-                "soort": "gebruiksdoel",
-                "plan": "",
-                "lat": round(lat, 6),
-                "lon": round(lon, 6),
-                "gemeente": props.get("bronhouder_naam") or "",
-                "woonplaats": props.get("woonplaats_naam") or "",
-            })
+            item = _bag_vbo_item(props, x, y)
+            if item:
+                gevonden.append(item)
         volgende = next((link.get("href") for link in data.get("links") or [] if link.get("rel") == "next"), "")
         if not volgende or len(data.get("features") or []) < 100:
             break
-        url = volgende
+        huidig = volgende
     return gevonden
+
+
+def bag_logies_adressen(vak: dict) -> list[dict]:
+    """Adressen met BAG-gebruiksdoel logiesfunctie, ook bij gecombineerde functies."""
+    basis = {
+        "bbox-crs": "http://www.opengis.net/def/crs/EPSG/0/28992",
+        "crs": "http://www.opengis.net/def/crs/EPSG/0/28992",
+        "limit": "100",
+    }
+    # 1) Snelle exacte filter (alleen pure logiesfunctie).
+    url_exact = BAG_VBO + "?" + urllib.parse.urlencode({
+        **basis,
+        "bbox": f"{vak['minx']},{vak['miny']},{vak['maxx']},{vak['maxy']}",
+        "gebruiksdoel": "logiesfunctie",
+    }, safe=",:")
+    resultaten: dict[str, dict] = {}
+    for item in _bag_vbo_paginas(url_exact, vak, alleen_logies_tekst=False):
+        resultaten[item["adres"]] = item
+    # 2) Rooster-scan vangt gecombineerde gebruiksdoelen zoals
+    #    "bijeenkomstfunctie,kantoorfunctie,logiesfunctie".
+    breedte = max(vak["maxx"] - vak["minx"], 1)
+    hoogte = max(vak["maxy"] - vak["miny"], 1)
+    stap = 1500 if max(breedte, hoogte) < 20000 else 2500
+    kolommen = min(12, max(1, math.ceil(breedte / stap)))
+    rijen = min(12, max(1, math.ceil(hoogte / stap)))
+    for kolom in range(kolommen):
+        for rij in range(rijen):
+            minx = vak["minx"] + kolom * breedte / kolommen
+            maxx = vak["minx"] + (kolom + 1) * breedte / kolommen
+            miny = vak["miny"] + rij * hoogte / rijen
+            maxy = vak["miny"] + (rij + 1) * hoogte / rijen
+            url = BAG_VBO + "?" + urllib.parse.urlencode({
+                **basis,
+                "bbox": f"{minx},{miny},{maxx},{maxy}",
+            }, safe=",:")
+            for item in _bag_vbo_paginas(url, vak, alleen_logies_tekst=True):
+                resultaten[item["adres"]] = item
+    return list(resultaten.values())
 
 
 def adressen(vlak_lijst: list[dict], vak: dict, gekozen: list[str]) -> tuple[list[dict], bool]:
