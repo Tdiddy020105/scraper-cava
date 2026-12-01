@@ -29,7 +29,6 @@ export const TERMS = TERMEN.map((item) => item.value);
 const TERM_MAP = Object.fromEntries(TERMEN.map((item) => [item.value, item]));
 const VERBOD = ["verbod", "uitgesloten", "niet toegestaan", "uit te sluiten"];
 const LOGIES_EXACT = new Set([
-  "recreatie",
   "verblijfsrecreatie",
   "recreatie - verblijfsrecreatie",
   "recreatie-verblijfsrecreatie",
@@ -43,8 +42,9 @@ const LOGIES_WOORDEN = new Set([
   "midstay", "mid stay",
 ]);
 const NEGEER = [
-  "hondenpension", "pensionstalling", "dierenkliniek/ - pension", "dierenkliniek/- pension",
-  "hondenoefenterrein", "natuurtheater",
+  "hondenpension", "pensionstalling", "dierenpension", "dieren pension", "dierpension",
+  "dierenkliniek/ - pension", "dierenkliniek/- pension", "dierenkliniek",
+  "hondenoefenterrein", "natuurtheater", "kattenpension", "paardenpension",
 ];
 
 export function heeftSleutel() {
@@ -77,6 +77,8 @@ export function pastBijNaam(naam, woorden) {
   if (!tekst) return false;
   if (VERBOD.some((woord) => tekst.includes(woord))) return false;
   if (NEGEER.some((stuk) => tekst.includes(stuk))) return false;
+  if (tekst === "recreatie") return false;
+  if (tekst.includes("pension") && ["dieren", "honden", "katten", "paarden"].some((woord) => tekst.includes(woord))) return false;
   if (woorden.some((woord) => tekst.includes(woord))) return true;
   if (LOGIES_EXACT.has(tekst) && woorden.some((woord) => LOGIES_WOORDEN.has(woord))) return true;
   return false;

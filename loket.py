@@ -42,9 +42,8 @@ TERMEN = (
 TERMS = tuple(item["value"] for item in TERMEN)
 _TERM_MAP = {item["value"]: item for item in TERMEN}
 VERBOD = ("verbod", "uitgesloten", "niet toegestaan", "uit te sluiten")
-# Hoofdbestemmingen die vaak logies toestaan, maar geen "logies" in de naam hebben.
+# Alleen specifieke verblijfsrecreatie, niet de kale hoofdbestemming "Recreatie".
 LOGIES_EXACT = frozenset({
-    "recreatie",
     "verblijfsrecreatie",
     "recreatie - verblijfsrecreatie",
     "recreatie-verblijfsrecreatie",
@@ -57,10 +56,11 @@ LOGIES_WOORDEN = frozenset({
     "camping", "kampeer", "bed & breakfast", "bed and breakfast", "b&b", "toeristisch",
     "midstay", "mid stay",
 })
-# Voorkom treffers zoals hondenpension / pensionstalling bij "pension".
+# Geen dierenpensions / irrelevante recreatie-aanduidingen.
 NEGEER = (
-    "hondenpension", "pensionstalling", "dierenkliniek/ - pension", "dierenkliniek/- pension",
-    "hondenoefenterrein", "natuurtheater",
+    "hondenpension", "pensionstalling", "dierenpension", "dieren pension", "dierpension",
+    "dierenkliniek/ - pension", "dierenkliniek/- pension", "dierenkliniek",
+    "hondenoefenterrein", "natuurtheater", "kattenpension", "paardenpension",
 )
 _ENV_LOADED = False
 
@@ -122,9 +122,13 @@ def past_bij_naam(naam: str, woorden: list[str]) -> bool:
         return False
     if any(stuk in tekst for stuk in NEGEER):
         return False
+    # Kale bestemming "Recreatie" (zonder verblijf/logies) weglaten.
+    if tekst == "recreatie":
+        return False
+    if "pension" in tekst and any(woord in tekst for woord in ("dieren", "honden", "katten", "paarden")):
+        return False
     if any(woord in tekst for woord in woorden):
         return True
-    # Exacte recreatie-hoofdbestemming telt mee bij logies/hotel-zoeken.
     if tekst in LOGIES_EXACT and any(woord in LOGIES_WOORDEN for woord in woorden):
         return True
     return False
