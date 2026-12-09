@@ -254,12 +254,14 @@
               <option>Flevoland</option>
               <option>Fryslân</option>
               <option>Gelderland</option>
+              <option>Zuid-Gelderland</option>
               <option>Groningen</option>
               <option>Limburg</option>
               <option>Noord-Brabant</option>
               <option>Noord-Holland</option>
               <option>Overijssel</option>
               <option>Utrecht</option>
+              <option>Zuid-Utrecht</option>
               <option>Zeeland</option>
               <option>Zuid-Holland</option>
             </select>
@@ -270,17 +272,21 @@
           <label>Straal (km)
             <input id="straal" name="straal" type="number" min="1" max="25" step="1" value="2" placeholder="2">
           </label>
+          <label>Min. m²
+            <input id="minm2" name="minm2" type="number" min="0" step="10" placeholder="schatting">
+          </label>
           <label>Volgorde
             <select id="volgorde" name="volgorde">
               <option value="adres">Adres A–Z</option>
               <option value="adres-desc">Adres Z–A</option>
               <option value="woonplaats">Woonplaats</option>
               <option value="bestemming">Bestemming</option>
+              <option value="oppervlakte">Oppervlakte</option>
             </select>
           </label>
           <button class="primary" type="submit">Zoek</button>
         </div>
-        <p class="hint">Een plaats zoekt in een cirkel (straal 1–25 km) en gaat voor de gemeente. Noord-Brabant, Limburg, Gelderland en Utrecht kies je als provincie. Kale recreatie en dierenpensions blijven buiten de lijst.</p>
+        <p class="hint">Zuid-Gelderland en Zuid-Utrecht zijn een eigen gemeentelijst, geen officiële regio. Minimale m² is een schatting: adressen zonder oppervlakte blijven staan. Kale recreatie en dierenpensions blijven buiten de lijst.</p>
       </div>
     </form>
     <div class="statusregel">
@@ -306,6 +312,12 @@
     let timer;
     let verzoek = 0;
     let zichtbareAdressen = [];
+    let gebruikOpslag = {};
+    try {
+      gebruikOpslag = JSON.parse(localStorage.getItem("scraper-gebruik") || "{}") || {};
+    } catch (error) {
+      gebruikOpslag = {};
+    }
 
     function gekozenTermen() {
       return [...document.querySelectorAll("input[name=term]:checked")];
@@ -388,9 +400,10 @@
       const query = new URLSearchParams();
       const termen = gekozenTermen().map((input) => input.value);
       if (termen.length) query.set("bestemming", termen.join(","));
-      for (const id of ["gemeente", "provincie", "plaats", "straal", "volgorde"]) {
+      for (const id of ["gemeente", "provincie", "plaats", "straal", "volgorde", "minm2"]) {
         const value = veld(id);
-        if (value) query.set(id, value);
+        if (!value) continue;
+        query.set(id === "minm2" ? "minM2" : id, value);
       }
       query.set("page", String(pagina));
       return query;
@@ -479,6 +492,10 @@
           ? `<a href="https://www.ruimtelijkeplannen.nl/viewer/view?planidn=${encodeURIComponent(item.plan)}" target="_blank" rel="noopener">Bestemmingsplan</a>`
           : "";
         const bekend = `https://zoek.officielebekendmakingen.nl/resultaten?q=${encodeURIComponent(item.adres || "")}`;
+        const besluiten = (item.besluiten || []).map((besluit) => `
+          <a href="${escapeHtml(besluit.url || bekend)}" target="_blank" rel="noopener">${escapeHtml(besluit.datum ? `${besluit.datum} · ` : "")}${escapeHtml(besluit.titel || "Besluit")}</a>
+        `).join("");
+        const gebruik = gebruikOpslag[item.adres] || "onbekend";
         return `
         <article class="kaart">
           <div class="meta">
@@ -487,7 +504,17 @@
             ${feiten.map((feit) => `<span>${escapeHtml(feit)}</span>`).join("")}
           </div>
           <h2>${escapeHtml(item.adres)}</h2>
-          <p class="hint">Aanwijzing uit plan of BAG. Geen bewijs dat het recht onbenut of nog geldig is.</p>
+          <p class="hint">${escapeHtml(item.planregel || "Geen planregel opgehaald.")}</p>
+          <p class="hint">${escapeHtml(item.besluitTekst || "Geen digitaal besluit gevonden. Archiefonderzoek nodig.")}</p>
+          ${besluiten ? `<div class="acties">${besluiten}</div>` : ""}
+          <label class="hint">Gebruik
+            <select data-gebruik="${escapeHtml(item.adres)}">
+              <option value="onbekend"${gebruik === "onbekend" ? " selected" : ""}>Onbekend</option>
+              <option value="onbenut"${gebruik === "onbenut" ? " selected" : ""}>Onbenut</option>
+              <option value="deels"${gebruik === "deels" ? " selected" : ""}>Deels benut</option>
+              <option value="vol"${gebruik === "vol" ? " selected" : ""}>Vol benut</option>
+            </select>
+          </label>
           <div class="acties">
             <a href="https://omgevingswet.overheid.nl/regels-op-de-kaart/" target="_blank" rel="noopener">Regels op de kaart</a>
             ${planLink}
@@ -532,6 +559,13 @@
         kopieerLijst.textContent = "Kopiëren lukt niet";
       }
       setTimeout(() => { kopieerLijst.textContent = "Kopieer alle adressen"; }, 1600);
+    });
+
+    lijst.addEventListener("change", (event) => {
+      const keuze = event.target.closest("[data-gebruik]");
+      if (!keuze) return;
+      gebruikOpslag[keuze.dataset.gebruik] = keuze.value;
+      localStorage.setItem("scraper-gebruik", JSON.stringify(gebruikOpslag));
     });
 
     lijst.addEventListener("click", async (event) => {

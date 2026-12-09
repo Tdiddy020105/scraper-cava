@@ -14,6 +14,12 @@ const BAG_VBO = "https://api.pdok.nl/kadaster/bag/ogc/v2/collections/verblijfsob
 const GRENZEN = "https://api.pdok.nl/kadaster/bestuurlijkegebieden/ogc/v1/collections/gemeentegebied/items";
 const PROVINCIES_GRENZEN = "https://api.pdok.nl/kadaster/bestuurlijkegebieden/ogc/v1/collections/provinciegebied/items";
 const PROVINCIES = new Set(["Drenthe", "Flevoland", "Fryslân", "Gelderland", "Groningen", "Limburg", "Noord-Brabant", "Noord-Holland", "Overijssel", "Utrecht", "Zeeland", "Zuid-Holland"]);
+const REGIOS = {
+  "Zuid-Gelderland": ["Gelderland", ["Arnhem", "Beuningen", "Berg en Dal", "Buren", "Culemborg", "Doesburg", "Duiven", "Heumen", "Lingewaard", "Maasdriel", "Montferland", "Neder-Betuwe", "Nijmegen", "Overbetuwe", "Renkum", "Rheden", "Rozendaal", "Tiel", "West Betuwe", "West Maas en Waal", "Westervoort", "Wijchen", "Zaltbommel", "Zevenaar"]],
+  "Zuid-Utrecht": ["Utrecht", ["Bunnik", "Houten", "IJsselstein", "Lopik", "Montfoort", "Nieuwegein", "Oudewater", "Rhenen", "Utrechtse Heuvelrug", "Vijfheerenlanden", "Wijk bij Duurstede", "Zeist"]],
+};
+const SRU_URL = "https://repository.overheid.nl/sru";
+const VOLGORDES = new Set(["adres", "adres-desc", "woonplaats", "bestemming", "oppervlakte"]);
 const VOORGANGER = {
   "0014": ["0040"],
   "0361": ["0365"],
@@ -153,6 +159,7 @@ async function gebied(params) {
   }
   if (gemeente) return gemeenteVak(gemeente);
   const provincie = String(params.provincie || "").trim();
+  if (REGIOS[provincie]) return regioVak(provincie);
   if (provincie) return provincieVak(provincie);
   return [null, "Kies een plaats, een gemeente of een provincie."];
 }
@@ -236,6 +243,28 @@ function rdOmvang(coordinates) {
   loop(coordinates);
   if (!aantal) return null;
   return [minx, miny, maxx, maxy];
+}
+
+async function regioVak(naam) {
+  const [provincie, gekozen] = REGIOS[naam];
+  const alle = await gemeentenVanProvincie(provincie);
+  const namen = new Set(gekozen.map((item) => item.toLowerCase()));
+  const gemeenten = alle.filter((item) => namen.has(item.naam.toLowerCase()));
+  if (!gemeenten.length) return [null, "Voor dat gebied zijn geen gemeenten gevonden."];
+  const punten = gemeenten.flatMap((item) => {
+    const rd = punt(item.rd);
+    return rd ? [rd] : [];
+  });
+  if (!punten.length) return [null, "Dat gebied heeft geen kaartvlak."];
+  return [{
+    minx: Math.min(...punten.map(([x]) => x)) - 12000,
+    miny: Math.min(...punten.map(([, y]) => y)) - 12000,
+    maxx: Math.max(...punten.map(([x]) => x)) + 12000,
+    maxy: Math.max(...punten.map(([, y]) => y)) + 12000,
+    cx: null, cy: null, straal: null, label: naam, gemeente: "", code: "", provincie: naam,
+    codes: gemeenten.map((item) => item.code),
+    gemeenten: gemeenten.map((item) => item.naam),
+  }, null];
 }
 
 async function provincieVak(naam) {
@@ -891,10 +920,158 @@ function sorteerAdressen(matches, volgorde) {
       const naam = String(a.bestemming || "").localeCompare(String(b.bestemming || ""), "nl");
       return naam || String(a.adres || "").localeCompare(String(b.adres || ""), "nl");
     });
+  } else if (gekozen === "oppervlakte") {
+    items.sort((a, b) => {
+      const leegA = a.oppervlakte == null;
+      const leegB = b.oppervlakte == null;
+      if (leegA !== leegB) return leegA ? 1 : -1;
+      return (Number(b.oppervlakte) || 0) - (Number(a.oppervlakte) || 0)
+        || String(a.adres || "").localeCompare(String(b.adres || ""), "nl");
+    });
   } else {
     items.sort((a, b) => String(a.adres || "").localeCompare(String(b.adres || ""), "nl"));
   }
   return items;
+}
+
+function filterOppervlakte(matches, minM2) {
+  if (!minM2) return matches;
+  return matches.filter((item) => item.oppervlakte == null || Number(item.oppervlakte) >= minM2);
+}
+
+function tekstZonderTags(ruw) {
+  return String(ruw || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function snippet(tekst, woorden) {
+  const laag = tekst.toLowerCase();
+  let score = 0;
+  let plek = -1;
+  for (const woord of woorden) {
+    const schoon = String(woord || "").trim().toLowerCase();
+    if (schoon.length < 5) continue;
+    const gevonden = laag.indexOf(schoon);
+    if (gevonden >= 0 && schoon.length > score) {
+      score = schoon.length;
+      plek = gevonden;
+    }
+  }
+  if (plek < 0) return [0, ""];
+  return [score, tekst.slice(Math.max(0, plek - 90), plek + 330).trim()];
+}
+
+async function planregel(planId, woorden) {
+  const key = (process.env.RP_API_KEY || "").trim();
+  if (!key || !String(planId).startsWith("NL.IMRO.")) return "";
+  const url = `https://ruimte.omgevingswet.overheid.nl/ruimtelijke-plannen/api/opvragen/v4/plannen/${encodeURIComponent(planId)}/teksten?page=1&pageSize=30`;
+  try {
+    const response = await fetch(url, {
+      headers: { "x-api-key": key, Accept: "application/hal+json", "User-Agent": USER_AGENT },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return "";
+    const data = await response.json();
+    const stukken = data?._embedded?.teksten || data?.teksten || [];
+    let besteScore = 0;
+    let beste = "";
+    let begrip = "";
+    for (const stuk of stukken) {
+      const titel = String(stuk.titel || stuk.naam || "");
+      const inhoud = tekstZonderTags(stuk.inhoud || stuk.tekst || stuk.xhtml || "");
+      if (!inhoud) continue;
+      const [score, stukSnippet] = snippet(`${titel}. ${inhoud}`, woorden);
+      if (score <= 0 || !stukSnippet) continue;
+      if (titel.toLowerCase().includes("begrippen")) {
+        if (!begrip) begrip = stukSnippet;
+        continue;
+      }
+      if (score > besteScore) {
+        besteScore = score;
+        beste = stukSnippet;
+      }
+    }
+    return beste || begrip;
+  } catch {
+    return "";
+  }
+}
+
+function adresKern(adres) {
+  const hoofd = String(adres || "").replace(/\s+/g, " ").trim().split(",")[0].trim();
+  const match = hoofd.match(/^(.*\D)\s+(\d+[A-Za-z]?)$/);
+  return match ? [match[1].trim(), match[2]] : [hoofd, ""];
+}
+
+function hoortBijAdres(titel, straat, nummer, adres) {
+  const laag = String(titel || "").toLowerCase();
+  if (!straat || !laag.includes(straat.toLowerCase())) return false;
+  if (nummer && !new RegExp(`\\b${nummer.toLowerCase()}\\b`).test(laag)) return false;
+  const eigen = String(adres || "").match(/(\d{4})\s?[A-Za-z]{2}/);
+  const gevonden = String(titel || "").match(/\d{4}\s?[A-Za-z]{2}/g) || [];
+  if (eigen && gevonden.length) {
+    return gevonden.some((code) => code.replace(/\s+/g, "").slice(0, 4) === eigen[1]);
+  }
+  return true;
+}
+
+async function bekendmakingenBij(adres) {
+  const leeg = { besluiten: [], besluitTekst: "Geen digitaal besluit gevonden. Archiefonderzoek nodig." };
+  const [straat, nummer] = adresKern(adres);
+  if (straat.length < 3) return leeg;
+  const zin = `${straat} ${nummer}`.trim().replaceAll('"', "");
+  const query = `c.product-area==officielepublicaties AND "${zin}" sortBy dt.available/sort.descending`;
+  const url = `${SRU_URL}?${new URLSearchParams({ query, startRecord: "1", maximumRecords: "5", httpAccept: "application/xml" })}`;
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(7000), headers: { "User-Agent": USER_AGENT } });
+    if (!response.ok) return leeg;
+    const xml = await response.text();
+    const besluiten = [];
+    for (const blok of xml.split("<recordData>").slice(1, 6)) {
+      const titel = ((blok.match(/<[^>]*title[^>]*>([^<]+)/i) || [])[1] || "").trim();
+      const kenmerk = ((blok.match(/<[^>]*identifier[^>]*>([^<]+)/i) || [])[1] || "").trim();
+      const link = ((blok.match(/<[^>]*preferredUrl[^>]*>([^<]+)/i) || [])[1] || "").trim()
+        || (kenmerk ? `https://zoek.officielebekendmakingen.nl/${kenmerk}.html` : "");
+      const datum = ((blok.match(/<[^>]*(?:available|date)[^>]*>([^<]+)/i) || [])[1] || "").slice(0, 10);
+      if (titel && hoortBijAdres(titel, straat, nummer, adres)) {
+        besluiten.push({ titel: titel.slice(0, 180), url: link, datum });
+      }
+      if (besluiten.length >= 2) break;
+    }
+    if (!besluiten.length) return leeg;
+    const titels = besluiten.map((item) => item.titel.toLowerCase());
+    const geweigerd = titels.some((titel) => titel.includes("geweigerd") || titel.includes("ingetrokken"));
+    const verleend = titels.some((titel) => titel.includes("verleend") || titel.includes("vastgesteld"));
+    const besluit = titels.some((titel) => titel.includes("besluit") && !titel.includes("aanvraag"));
+    const besluitTekst = geweigerd && !verleend
+      ? "Besluit gevonden als geweigerd of ingetrokken. Of dat het hele recht raakt, is niet gecontroleerd."
+      : verleend || besluit
+        ? "Besluit gevonden. Of het nog geldig is, is niet gecontroleerd."
+        : titels.some((titel) => titel.includes("aanvraag"))
+          ? "Aanvraag gevonden. Een aanvraag is geen bewijs dat het recht is verleend."
+          : "Publicatie gevonden. Of die een geldig recht is, is niet gecontroleerd.";
+    return { besluiten, besluitTekst };
+  } catch {
+    return leeg;
+  }
+}
+
+async function verrijkPagina(resultaten, gekozen) {
+  const woorden = zoekwoorden(gekozen);
+  const plannen = new Map();
+  for (const item of resultaten.slice(0, 8)) {
+    const planId = String(item.plan || "");
+    if (planId.startsWith("NL.IMRO.") && !plannen.has(planId) && plannen.size < 3) {
+      plannen.set(planId, await planregel(planId, woorden));
+    }
+  }
+  const kopieen = resultaten.map((item) => ({ ...item, planregel: plannen.get(String(item.plan || "")) || "" }));
+  const eerste = await Promise.all(kopieen.slice(0, 8).map((item) => bekendmakingenBij(item.adres)));
+  return kopieen.map((item, index) => {
+    if (index >= eerste.length) {
+      return { ...item, besluiten: [], besluitTekst: "Bekendmakingen staan als link. Op deze pagina zijn de eerste 8 adressen nagezocht." };
+    }
+    return { ...item, ...eerste[index] };
+  });
 }
 
 export async function zoek(params) {
@@ -982,8 +1159,10 @@ export async function zoek(params) {
     }
   }
   const volgordeRaw = String(params.volgorde || "adres").trim();
-  const volgorde = ["adres", "adres-desc", "woonplaats", "bestemming"].includes(volgordeRaw) ? volgordeRaw : "adres";
-  const matches = sorteerAdressen(bundel.matches, volgorde);
+  const volgorde = VOLGORDES.has(volgordeRaw) ? volgordeRaw : "adres";
+  let minM2 = Number.parseInt(params.minM2 || "0", 10) || 0;
+  minM2 = Math.max(0, Math.min(100000, minM2));
+  const matches = filterOppervlakte(sorteerAdressen(bundel.matches, volgorde), minM2);
   const start = (page - 1) * pageSize;
   return {
     totaal: matches.length,
@@ -993,9 +1172,12 @@ export async function zoek(params) {
     gebied: vak.label,
     bestemming: gekozen,
     volgorde,
+    minM2,
     geenVlak: bundel.geenVlak ?? geenVlak(vak, gekozen),
     bron: bundel.bron || "Vastgesteld bestemmingsplan via PDOK. Adressen uit de BAG.",
     activiteiten: bundel.loket?.activiteiten || [],
-    resultaten: matches.slice(start, start + pageSize),
+    resultaten: pageSize <= PAGE_SIZE
+      ? await verrijkPagina(matches.slice(start, start + pageSize), gekozen)
+      : matches.slice(start, start + pageSize).map((item) => ({ ...item, planregel: "", besluiten: [], besluitTekst: "" })),
   };
 }

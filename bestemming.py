@@ -11,6 +11,7 @@ import json
 import math
 import re
 import time
+import xml.etree.ElementTree as ET
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -32,6 +33,21 @@ PROVINCIES = {
     "Drenthe", "Flevoland", "Fryslân", "Gelderland", "Groningen", "Limburg",
     "Noord-Brabant", "Noord-Holland", "Overijssel", "Utrecht", "Zeeland", "Zuid-Holland",
 }
+# Eigen lijsten: dit zijn geen officiële regio's.
+REGIOS = {
+    "Zuid-Gelderland": ("Gelderland", {
+        "Arnhem", "Beuningen", "Berg en Dal", "Buren", "Culemborg", "Doesburg", "Duiven",
+        "Heumen", "Lingewaard", "Maasdriel", "Montferland", "Neder-Betuwe", "Nijmegen",
+        "Overbetuwe", "Renkum", "Rheden", "Rozendaal", "Tiel", "West Betuwe",
+        "West Maas en Waal", "Westervoort", "Wijchen", "Zaltbommel", "Zevenaar",
+    }),
+    "Zuid-Utrecht": ("Utrecht", {
+        "Bunnik", "Houten", "IJsselstein", "Lopik", "Montfoort", "Nieuwegein", "Oudewater",
+        "Rhenen", "Utrechtse Heuvelrug", "Vijfheerenlanden", "Wijk bij Duurstede", "Zeist",
+    }),
+}
+SRU_URL = "https://repository.overheid.nl/sru"
+VOLGORDES = {"adres", "adres-desc", "woonplaats", "bestemming", "oppervlakte"}
 VOORGANGER = {
     "0014": ["0040"],
     "0361": ["0365"],
@@ -177,6 +193,8 @@ def gebied(params: dict) -> tuple[dict | None, str | None]:
             return None, fout
         return vak, None
     provincie = (params.get("provincie") or "").strip()
+    if provincie in REGIOS:
+        return regio_vak(provincie)
     if provincie:
         return provincie_vak(provincie)
     return None, "Kies een plaats, een gemeente of een provincie."
@@ -283,6 +301,28 @@ def rd_omvang(coordinates) -> tuple[float, float, float, float] | None:
     if not xs:
         return None
     return min(xs), min(ys), max(xs), max(ys)
+
+
+def regio_vak(naam: str) -> tuple[dict | None, str | None]:
+    provincie, gekozen = REGIOS[naam]
+    alle = gemeenten_van_provincie(provincie)
+    namen = {item.casefold() for item in gekozen}
+    gemeenten = [item for item in alle if item["naam"].casefold() in namen]
+    if not gemeenten:
+        return None, "Voor dat gebied zijn geen gemeenten gevonden."
+    punten = [rd for item in gemeenten if (rd := punt(item["rd"]))]
+    if not punten:
+        return None, "Dat gebied heeft geen kaartvlak."
+    return {
+        "minx": min(item[0] for item in punten) - 12000,
+        "miny": min(item[1] for item in punten) - 12000,
+        "maxx": max(item[0] for item in punten) + 12000,
+        "maxy": max(item[1] for item in punten) + 12000,
+        "cx": None, "cy": None, "straal": None,
+        "label": naam, "gemeente": "", "code": "", "provincie": naam,
+        "codes": [item["code"] for item in gemeenten],
+        "gemeenten": [item["naam"] for item in gemeenten],
+    }, None
 
 
 def provincie_vak(naam: str) -> tuple[dict | None, str | None]:
@@ -861,9 +901,24 @@ def sorteer_adressen(matches: list[dict], volgorde: str) -> list[dict]:
             (item.get("bestemming") or "").casefold(),
             (item.get("adres") or "").casefold(),
         ))
+    elif gekozen == "oppervlakte":
+        items.sort(key=lambda item: (
+            item.get("oppervlakte") is None,
+            -(item.get("oppervlakte") or 0),
+            (item.get("adres") or "").casefold(),
+        ))
     else:
         items.sort(key=lambda item: (item.get("adres") or "").casefold())
     return items
+
+
+def filter_oppervlakte(matches: list[dict], min_m2: int) -> list[dict]:
+    if min_m2 <= 0:
+        return matches
+    return [
+        item for item in matches
+        if item.get("oppervlakte") is None or int(item.get("oppervlakte") or 0) >= min_m2
+    ]
 
 
 def wil_bag_logies(gekozen: list[str]) -> bool:
@@ -1001,6 +1056,185 @@ def adressen(vlak_lijst: list[dict], vak: dict, gekozen: list[str]) -> tuple[lis
     return list(resultaten.values()), afgekapt
 
 
+def _tekst_zonder_tags(ruw: str) -> str:
+    tekst = re.sub(r"<[^>]+>", " ", ruw or "")
+    return re.sub(r"\s+", " ", tekst).strip()
+
+
+def _snippet(tekst: str, woorden: list[str]) -> tuple[int, str]:
+    laag = tekst.casefold()
+    score = 0
+    plek = -1
+    for woord in woorden:
+        schoon = woord.casefold().strip()
+        if len(schoon) < 5:
+            continue
+        gevonden = laag.find(schoon)
+        if gevonden >= 0 and len(schoon) > score:
+            score = len(schoon)
+            plek = gevonden
+    if plek < 0:
+        return 0, ""
+    start = max(0, plek - 90)
+    return score, tekst[start:start + 420].strip()
+
+
+def planregel(plan_id: str, woorden: list[str]) -> str:
+    if not str(plan_id).startswith("NL.IMRO") or not ruimtebron.heeft_sleutel():
+        return ""
+    query = urllib.parse.urlencode({"page": "1", "pageSize": "30"})
+    status, data = ruimtebron._call(
+        f"{ruimtebron.BASE}/plannen/{urllib.parse.quote(plan_id)}/teksten?{query}",
+        timeout=12,
+    )
+    if status != 200 or not isinstance(data, dict):
+        return ""
+    stukken = ruimtebron._embedded(data, "teksten") or data.get("teksten") or []
+    beste_score = 0
+    beste = ""
+    begrip = ""
+    for stuk in stukken:
+        if not isinstance(stuk, dict):
+            continue
+        titel = str(stuk.get("titel") or stuk.get("naam") or "")
+        inhoud = _tekst_zonder_tags(str(stuk.get("inhoud") or stuk.get("tekst") or stuk.get("xhtml") or ""))
+        if not inhoud:
+            continue
+        score, snippet = _snippet(f"{titel}. {inhoud}", woorden)
+        if score <= 0 or not snippet:
+            continue
+        if "begrippen" in titel.casefold():
+            if not begrip:
+                begrip = snippet
+            continue
+        if score > beste_score:
+            beste_score = score
+            beste = snippet
+    return beste or begrip
+
+
+def _adres_kern(adres: str) -> tuple[str, str]:
+    hoofd = re.sub(r"\s+", " ", adres or "").strip().split(",")[0].strip()
+    match = re.match(r"^(.*\D)\s+(\d+[A-Za-z]?)$", hoofd)
+    if not match:
+        return hoofd, ""
+    return match.group(1).strip(), match.group(2)
+
+
+def _hoort_bij_adres(titel: str, straat: str, nummer: str, adres: str) -> bool:
+    laag = titel.casefold()
+    if not straat or straat.casefold() not in laag:
+        return False
+    if nummer and re.search(rf"\b{re.escape(nummer.casefold())}\b", laag) is None:
+        return False
+    eigen = re.search(r"(\d{4})\s?[A-Za-z]{2}", adres or "")
+    gevonden = re.findall(r"\d{4}\s?[A-Za-z]{2}", titel)
+    if eigen and gevonden:
+        return any(re.sub(r"\s+", "", code)[:4] == eigen.group(1) for code in gevonden)
+    return True
+
+
+def bekendmakingen_bij(adres: str) -> dict:
+    leeg = {
+        "besluiten": [],
+        "besluitTekst": "Geen digitaal besluit gevonden. Archiefonderzoek nodig.",
+    }
+    straat, nummer = _adres_kern(adres)
+    if len(straat) < 3:
+        return leeg
+    zin = f"{straat} {nummer}".strip().replace('"', "")
+    query = f'c.product-area==officielepublicaties AND "{zin}" sortBy dt.available/sort.descending'
+    url = SRU_URL + "?" + urllib.parse.urlencode({
+        "query": query,
+        "startRecord": "1",
+        "maximumRecords": "5",
+        "httpAccept": "application/xml",
+    })
+    try:
+        status, raw = fetch(url, "application/xml", 8)
+    except Exception:
+        return leeg
+    if status != 200 or not raw:
+        return leeg
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        return leeg
+    besluiten = []
+    for record in root.iter():
+        if not str(record.tag).endswith("recordData"):
+            continue
+        titel = ""
+        link = ""
+        datum = ""
+        kenmerk = ""
+        for node in record.iter():
+            naam = str(node.tag).rsplit("}", 1)[-1]
+            if naam == "title" and node.text and not titel:
+                titel = node.text.strip()
+            elif naam == "preferredUrl" and node.text and not link:
+                link = node.text.strip()
+            elif naam == "identifier" and node.text and not kenmerk:
+                kenmerk = node.text.strip()
+            elif naam in {"available", "date"} and node.text and not datum:
+                datum = node.text.strip()[:10]
+        if not link and kenmerk:
+            link = f"https://zoek.officielebekendmakingen.nl/{kenmerk}.html"
+        if titel and _hoort_bij_adres(titel, straat, nummer, adres):
+            besluiten.append({"titel": titel[:180], "url": link, "datum": datum})
+        if len(besluiten) >= 2:
+            break
+    if not besluiten:
+        return leeg
+    titels = [item["titel"].casefold() for item in besluiten]
+    geweigerd = any("geweigerd" in titel or "ingetrokken" in titel for titel in titels)
+    verleend = any("verleend" in titel or "vastgesteld" in titel for titel in titels)
+    besluit = any("besluit" in titel and "aanvraag" not in titel for titel in titels)
+    if geweigerd and not verleend:
+        tekst = "Besluit gevonden als geweigerd of ingetrokken. Of dat het hele recht raakt, is niet gecontroleerd."
+    elif verleend or besluit:
+        tekst = "Besluit gevonden. Of het nog geldig is, is niet gecontroleerd."
+    elif any("aanvraag" in titel for titel in titels):
+        tekst = "Aanvraag gevonden. Een aanvraag is geen bewijs dat het recht is verleend."
+    else:
+        tekst = "Publicatie gevonden. Of die een geldig recht is, is niet gecontroleerd."
+    return {"besluiten": besluiten, "besluitTekst": tekst}
+
+
+def verrijk_pagina(resultaten: list[dict], gekozen: list[str]) -> list[dict]:
+    woorden = loketbron.zoekwoorden(gekozen)
+    plan_ids: list[str] = []
+    for item in resultaten[:12]:
+        plan_id = str(item.get("plan") or "")
+        if plan_id.startswith("NL.IMRO") and plan_id not in plan_ids:
+            plan_ids.append(plan_id)
+        if len(plan_ids) >= 4:
+            break
+    plannen: dict[str, str] = {}
+    besluiten: list[dict] = []
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        plan_taken = {pool.submit(planregel, plan_id, woorden): plan_id for plan_id in plan_ids}
+        besluit_taken = [
+            pool.submit(bekendmakingen_bij, str(item.get("adres") or ""))
+            for item in resultaten[:12]
+        ]
+        for taak in as_completed(plan_taken):
+            plannen[plan_taken[taak]] = taak.result() or ""
+        besluiten = [taak.result() for taak in besluit_taken]
+    verrijkt = []
+    for index, item in enumerate(resultaten):
+        kopie = dict(item)
+        kopie["planregel"] = plannen.get(str(item.get("plan") or "")) or ""
+        if index < len(besluiten):
+            kopie["besluiten"] = besluiten[index]["besluiten"]
+            kopie["besluitTekst"] = besluiten[index]["besluitTekst"]
+        else:
+            kopie["besluiten"] = []
+            kopie["besluitTekst"] = "Bekendmakingen staan als link. Op deze pagina zijn de eerste 12 adressen nagezocht."
+        verrijkt.append(kopie)
+    return verrijkt
+
+
 def zoek(params: dict) -> dict:
     gekozen = termen(params)
     if not gekozen:
@@ -1108,7 +1342,14 @@ def zoek(params: dict) -> dict:
             _cache.clear()
         _cache[sleutel] = (nu, bundel)
     volgorde = (params.get("volgorde") or "adres").strip()
-    matches = sorteer_adressen(bundel["matches"], volgorde)
+    if volgorde not in VOLGORDES:
+        volgorde = "adres"
+    try:
+        min_m2 = int(float(params.get("minM2") or 0))
+    except ValueError:
+        min_m2 = 0
+    min_m2 = max(0, min(min_m2, 100000))
+    matches = filter_oppervlakte(sorteer_adressen(bundel["matches"], volgorde), min_m2)
     start = (page - 1) * page_size
     return {
         "totaal": len(matches),
@@ -1117,9 +1358,17 @@ def zoek(params: dict) -> dict:
         "afgekapt": bundel["afgekapt"],
         "gebied": vak["label"],
         "bestemming": gekozen,
-        "volgorde": volgorde if volgorde in {"adres", "adres-desc", "woonplaats", "bestemming"} else "adres",
+        "volgorde": volgorde,
+        "minM2": min_m2,
         "geenVlak": bundel.get("geenVlak", geen_vlak(vak, gekozen)),
         "bron": bundel.get("bron", "Vastgesteld bestemmingsplan via PDOK. Adressen uit de BAG."),
         "activiteiten": (bundel.get("loket") or {}).get("activiteiten") or [],
-        "resultaten": matches[start:start + page_size],
+        "resultaten": (
+            verrijk_pagina(matches[start:start + page_size], gekozen)
+            if page_size <= PAGE_SIZE
+            else [
+                {**item, "planregel": "", "besluiten": [], "besluitTekst": ""}
+                for item in matches[start:start + page_size]
+            ]
+        ),
     }
