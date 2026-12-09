@@ -656,6 +656,22 @@ function overlapt(vlak, vak) {
   return !(Math.max(...xs) < vak.minx || Math.min(...xs) > vak.maxx || Math.max(...ys) < vak.miny || Math.min(...ys) > vak.maxy);
 }
 
+function bagGegevens(props) {
+  const ruw = props.oppervlakte;
+  const oppervlakte = Number.isFinite(Number(ruw)) && ruw !== "" && ruw != null ? Number(ruw) : null;
+  return {
+    bagId: String(props.adresseerbaar_object_identificatie || props.identificatie || ""),
+    oppervlakte,
+    gebruiksdoel: String(props.gebruiksdoel || ""),
+  };
+}
+
+function vulBag(bestaand, item) {
+  for (const sleutel of ["bagId", "oppervlakte", "gebruiksdoel"]) {
+    if (item[sleutel] && !bestaand[sleutel]) bestaand[sleutel] = item[sleutel];
+  }
+}
+
 function adresTekst(props) {
   const nummer = String(props.huisnummer || "");
   const extra = `${props.huisletter || ""}${props.toevoeging ? `-${props.toevoeging}` : ""}`;
@@ -735,6 +751,7 @@ async function adressenVanVlak(vlak, vak) {
       lon: Math.round(lon * 1e6) / 1e6,
       gemeente: props.bronhouder_naam || "",
       woonplaats: props.woonplaats_naam || "",
+      ...bagGegevens(props),
     });
   }
   return gevonden;
@@ -779,6 +796,7 @@ async function bagVboPaginas(startUrl, vak, alleenLogiesTekst) {
         lon: Math.round(lon * 1e6) / 1e6,
         gemeente: props.bronhouder_naam || "",
         woonplaats: props.woonplaats_naam || "",
+        ...bagGegevens(props),
       });
     }
     const volgende = (data.links || []).find((link) => link.rel === "next")?.href || "";
@@ -831,6 +849,7 @@ async function adressen(vlakLijst, vak, gekozen = []) {
     const bestaand = resultaten.get(item.adres);
     if (bestaand) {
       if (!bestaand.bestemming.includes(item.bestemming)) bestaand.bestemming += `, ${item.bestemming}`;
+      vulBag(bestaand, item);
       continue;
     }
     if (resultaten.size >= MAX_MATCHES) {
@@ -844,6 +863,7 @@ async function adressen(vlakLijst, vak, gekozen = []) {
       const bestaand = resultaten.get(item.adres);
       if (bestaand) {
         if (!bestaand.bestemming.includes(item.bestemming)) bestaand.bestemming += `, ${item.bestemming}`;
+        vulBag(bestaand, item);
         continue;
       }
       if (resultaten.size >= MAX_MATCHES) {

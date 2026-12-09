@@ -198,7 +198,7 @@
 <body>
   <header>
     <h1>Scraper</h1>
-    <p class="lead">Zoek adressen waar kamerverhuur, logies of huisvesting van arbeidsmigranten mag volgens het omgevingsplan.</p>
+    <p class="lead">Zoek adressen waar het plan of de BAG kamerverhuur, logies of huisvesting noemt. Een treffer is een aanwijzing, geen bewijs dat het recht onbenut of nog geldig is.</p>
   </header>
   <main>
     <form id="zoek" class="is-dicht">
@@ -228,6 +228,8 @@
             <label><input type="checkbox" name="term" value="hotel">Hotel</label>
             <label><input type="checkbox" name="term" value="pension">Pension</label>
             <label><input type="checkbox" name="term" value="shortstay">Shortstay</label>
+            <label><input type="checkbox" name="term" value="studentenhuisvesting">Studentenhuisvesting</label>
+            <label><input type="checkbox" name="term" value="vakantieverblijf">Vakantieverblijf</label>
           </div>
         </section>
         <section class="termgroep">
@@ -235,6 +237,9 @@
           <div class="bestemmingen">
             <label><input type="checkbox" name="term" value="huisvesting-arbeidsmigranten">Huisvesting arbeidsmigranten</label>
             <label><input type="checkbox" name="term" value="huisvesting-internationale-werknemers">Huisvesting internationale werknemers</label>
+            <label><input type="checkbox" name="term" value="personeelsverblijf">Personeelsverblijf</label>
+            <label><input type="checkbox" name="term" value="maatschappelijke-opvang">Maatschappelijke opvang</label>
+            <label><input type="checkbox" name="term" value="beschermd-wonen">Beschermd wonen</label>
           </div>
         </section>
         <div class="grid">
@@ -275,7 +280,7 @@
           </label>
           <button class="primary" type="submit">Zoek</button>
         </div>
-        <p class="hint">Een plaats zoekt in een cirkel (straal 1–25 km) en gaat voor de gemeente. Een provincie telt alleen als gemeente en plaats leeg zijn.</p>
+        <p class="hint">Een plaats zoekt in een cirkel (straal 1–25 km) en gaat voor de gemeente. Noord-Brabant, Limburg, Gelderland en Utrecht kies je als provincie. Kale recreatie en dierenpensions blijven buiten de lijst.</p>
       </div>
     </form>
     <div class="statusregel">
@@ -284,7 +289,7 @@
     </div>
     <div id="lijst"></div>
     <div id="pager" class="pager"></div>
-    <p class="note">Bron: Omgevingsloket (DSO), Ruimtelijke plannen V4, bestemmingsplankaart en BAG (ook logiesfunctie). Grote zoeken kunnen langer duren.</p>
+    <p class="note">Bron: omgevingsplan, bestemmingsplan en BAG. Oppervlakte is BAG-gebruiksoppervlak, geen kamertelling. Grote zoeken kunnen langer duren.</p>
   </main>
   <script>
     const form = document.querySelector("#zoek");
@@ -465,20 +470,33 @@
       }
       zichtbareAdressen = data.resultaten.map((item) => item.adres);
       kopieerLijst.hidden = false;
-      lijst.innerHTML = data.resultaten.map((item) => `
+      lijst.innerHTML = data.resultaten.map((item) => {
+        const feiten = [];
+        if (item.oppervlakte) feiten.push(`${Number(item.oppervlakte).toLocaleString("nl-NL")} m²`);
+        if (item.gebruiksdoel) feiten.push(item.gebruiksdoel);
+        if (item.bagId) feiten.push(`BAG ${item.bagId}`);
+        const planLink = item.plan && String(item.plan).startsWith("NL.IMRO")
+          ? `<a href="https://www.ruimtelijkeplannen.nl/viewer/view?planidn=${encodeURIComponent(item.plan)}" target="_blank" rel="noopener">Bestemmingsplan</a>`
+          : "";
+        const bekend = `https://zoek.officielebekendmakingen.nl/resultaten?q=${encodeURIComponent(item.adres || "")}`;
+        return `
         <article class="kaart">
           <div class="meta">
             <span class="pill">${escapeHtml(item.bestemming || "plan")}</span>
             <span>${escapeHtml(item.woonplaats || item.gemeente || "")}</span>
+            ${feiten.map((feit) => `<span>${escapeHtml(feit)}</span>`).join("")}
           </div>
           <h2>${escapeHtml(item.adres)}</h2>
+          <p class="hint">Aanwijzing uit plan of BAG. Geen bewijs dat het recht onbenut of nog geldig is.</p>
           <div class="acties">
             <a href="https://omgevingswet.overheid.nl/regels-op-de-kaart/" target="_blank" rel="noopener">Regels op de kaart</a>
+            ${planLink}
+            <a href="${bekend}" target="_blank" rel="noopener">Bekendmakingen</a>
             ${item.lat && item.lon ? `<a href="https://www.openstreetmap.org/directions?to=${item.lat}%2C${item.lon}" target="_blank" rel="noopener">Route</a>` : ""}
             <button type="button" data-kopieer="${escapeHtml(item.adres)}">Kopieer adres</button>
           </div>
-        </article>
-      `).join("");
+        </article>`;
+      }).join("");
       toonPager(data.totaal, per);
     }
 

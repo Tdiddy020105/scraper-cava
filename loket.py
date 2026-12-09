@@ -21,22 +21,27 @@ MAX_GEOS = 160
 # Alle zoektermen van de klant. value = API-waarde, label = UI-tekst, match = plan-tekst.
 TERMEN = (
     {"value": "kamerverhuur-longstay", "label": "Kamerverhuur – longstay", "match": ("longstay", "long stay", "kamerverhuur – longstay", "kamerverhuur-longstay"), "index": ("kamerverhuur", "kamerbewoning")},
-    {"value": "kamerverhuur", "label": "Kamerverhuur", "match": ("kamerverhuur",), "index": ("kamerverhuur",)},
+    {"value": "kamerverhuur", "label": "Kamerverhuur", "match": ("kamerverhuur", "kamerverhuurbedrijf", "kamerverhuurpand", "kamergewijze verhuur", "woningomzetting", "groepsbewoning"), "index": ("kamerverhuur",)},
     {"value": "kamerbewoning", "label": "Kamerbewoning", "match": ("kamerbewoning",), "index": ("kamerbewoning",)},
-    {"value": "kamergewijze-bewoning", "label": "Kamergewijze bewoning", "match": ("kamergewijze bewoning", "kamergewijze"), "index": ("kamerbewoning", "kamerverhuur")},
+    {"value": "kamergewijze-bewoning", "label": "Kamergewijze bewoning", "match": ("kamergewijze bewoning", "kamergewijze verhuur", "kamergewijze"), "index": ("kamerbewoning", "kamerverhuur")},
     {"value": "onzelfstandige-bewoning", "label": "Onzelfstandige bewoning", "match": ("onzelfstandige bewoning", "onzelfstandig"), "index": ("kamerbewoning", "kamerverhuur")},
     {"value": "onzelfstandige-woonruimte", "label": "Onzelfstandige woonruimte", "match": ("onzelfstandige woonruimte", "onzelfstandig"), "index": ("kamerbewoning", "kamerverhuur")},
-    {"value": "huisvesting-meerdere-huishoudens", "label": "Huisvesting van meerdere huishoudens", "match": ("meerdere huishoudens", "woningsplitsing"), "index": ("kamerbewoning", "kamerverhuur")},
+    {"value": "huisvesting-meerdere-huishoudens", "label": "Huisvesting van meerdere huishoudens", "match": ("meerdere huishoudens", "woningsplitsing", "woningomzetting", "groepsbewoning"), "index": ("kamerbewoning", "kamerverhuur")},
+    {"value": "studentenhuisvesting", "label": "Studentenhuisvesting", "match": ("studentenhuisvesting", "studentenwoning", "studentenhuis"), "index": ("kamerverhuur", "kamerbewoning")},
     {"value": "logies-shortstay", "label": "Logies – shortstay", "match": ("logies – shortstay", "logies-shortstay", "shortstay", "short stay", "midstay", "mid stay", "overnachting", "hostel", "bed & breakfast", "bed and breakfast", "b&b"), "index": ("logies", "hotel")},
-    {"value": "logies", "label": "Logies", "match": ("logies", "overnachting", "hostel", "nachtverblijf", "verblijfsrecreatie", "camping", "kampeer", "midstay", "mid stay", "bed & breakfast", "bed and breakfast", "b&b", "toeristisch"), "index": ("logies",)},
+    {"value": "logies", "label": "Logies", "match": ("logies", "logiesfunctie", "logiesgebouw", "logiesaccommodatie", "logiesverstrekking", "nachtlogies", "overnachting", "hostel", "herberg", "aparthotel", "nachtverblijf", "verblijfsrecreatie", "camping", "kampeer", "midstay", "mid stay", "bed & breakfast", "bed and breakfast", "b&b", "toeristisch"), "index": ("logies",)},
+    {"value": "vakantieverblijf", "label": "Vakantieverblijf", "match": ("vakantieverblijf", "vakantiewoning", "recreatief nachtverblijf", "groepsaccommodatie"), "index": ("logies", "hotel")},
     {"value": "logiesverstrekkend-bedrijf", "label": "Logiesverstrekkend bedrijf", "match": ("logiesverstrekkend", "overnachting", "logies"), "index": ("logies",)},
     {"value": "bedrijfsmatig-nachtverblijf", "label": "Bedrijfsmatig nachtverblijf", "match": ("bedrijfsmatig nachtverblijf", "nachtverblijf", "overnachting"), "index": ("logies", "hotel")},
     {"value": "zakelijk-nachtverblijf", "label": "Zakelijk nachtverblijf", "match": ("zakelijk nachtverblijf", "nachtverblijf", "overnachting"), "index": ("logies", "hotel")},
-    {"value": "hotel", "label": "Hotel", "match": ("hotel", "slaapplaats", "hostel", "overnachting", "midstay", "mid stay", "bed & breakfast", "bed and breakfast"), "index": ("hotel",)},
+    {"value": "hotel", "label": "Hotel", "match": ("hotel", "herberg", "aparthotel", "slaapplaats", "hostel", "overnachting", "midstay", "mid stay", "bed & breakfast", "bed and breakfast"), "index": ("hotel",)},
     {"value": "pension", "label": "Pension", "match": ("pension", "overnachting", "bed & breakfast", "bed and breakfast"), "index": ("logies", "hotel")},
     {"value": "shortstay", "label": "Shortstay", "match": ("shortstay", "short stay", "midstay", "mid stay", "overnachting", "hostel", "bed & breakfast", "bed and breakfast"), "index": ("logies", "hotel")},
-    {"value": "huisvesting-arbeidsmigranten", "label": "Huisvesting arbeidsmigranten", "match": ("arbeidsmigrant", "huisvesting arbeidsmigranten"), "index": ("kamerverhuur", "kamerbewoning", "logies")},
-    {"value": "huisvesting-internationale-werknemers", "label": "Huisvesting internationale werknemers", "match": ("internationale werknemer", "internationale werknemers", "huisvesting internationale"), "index": ("kamerverhuur", "kamerbewoning", "logies")},
+    {"value": "huisvesting-arbeidsmigranten", "label": "Huisvesting arbeidsmigranten", "match": ("arbeidsmigrant", "huisvesting arbeidsmigranten", "arbeidsmigrantenhuisvesting", "buitenlandse werknemer", "tijdelijke werknemer", "seizoensarbeider", "seizoenarbeider", "expathuisvesting"), "index": ("kamerverhuur", "kamerbewoning", "logies")},
+    {"value": "huisvesting-internationale-werknemers", "label": "Huisvesting internationale werknemers", "match": ("internationale werknemer", "internationale werknemers", "huisvesting internationale", "buitenlandse werknemer", "expathuisvesting"), "index": ("kamerverhuur", "kamerbewoning", "logies")},
+    {"value": "personeelsverblijf", "label": "Personeelsverblijf", "match": ("personeelsverblijf", "personeelshuisvesting", "seizoensarbeider", "seizoenarbeider"), "index": ("logies", "kamerverhuur")},
+    {"value": "maatschappelijke-opvang", "label": "Maatschappelijke opvang", "match": ("maatschappelijke opvang", "opvanglocatie", "asielzoekerscentrum", "vluchtelingenopvang"), "index": ("kamerverhuur",)},
+    {"value": "beschermd-wonen", "label": "Beschermd wonen", "match": ("beschermd wonen", "begeleid wonen", "woonzorg", "zorginstelling", "verzorgingshuis", "verpleegtehuis", "sociaal pension"), "index": ("kamerverhuur", "logies")},
 )
 
 TERMS = tuple(item["value"] for item in TERMEN)
@@ -54,7 +59,8 @@ LOGIES_WOORDEN = frozenset({
     "logies", "overnachting", "hostel", "nachtverblijf", "verblijfsrecreatie",
     "hotel", "slaapplaats", "shortstay", "short stay", "pension", "logiesverstrekkend",
     "camping", "kampeer", "bed & breakfast", "bed and breakfast", "b&b", "toeristisch",
-    "midstay", "mid stay",
+    "midstay", "mid stay", "herberg", "aparthotel", "vakantieverblijf", "logiesgebouw",
+    "recreatief nachtverblijf", "groepsaccommodatie",
 })
 # Geen dierenpensions / irrelevante recreatie-aanduidingen.
 NEGEER = (

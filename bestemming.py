@@ -733,6 +733,25 @@ def overlapt(vlak: dict, vak: dict) -> bool:
     return not (max(xs) < vak["minx"] or min(xs) > vak["maxx"] or max(ys) < vak["miny"] or min(ys) > vak["maxy"])
 
 
+def bag_gegevens(props: dict) -> dict:
+    ruw = props.get("oppervlakte")
+    try:
+        oppervlakte = int(ruw) if ruw not in (None, "") else None
+    except (TypeError, ValueError):
+        oppervlakte = None
+    return {
+        "bagId": str(props.get("adresseerbaar_object_identificatie") or props.get("identificatie") or ""),
+        "oppervlakte": oppervlakte,
+        "gebruiksdoel": str(props.get("gebruiksdoel") or ""),
+    }
+
+
+def vul_bag(bestaand: dict, item: dict) -> None:
+    for sleutel in ("bagId", "oppervlakte", "gebruiksdoel"):
+        if item.get(sleutel) and not bestaand.get(sleutel):
+            bestaand[sleutel] = item[sleutel]
+
+
 def adres_tekst(props: dict) -> str:
     nummer = str(props.get("huisnummer") or "")
     letter = props.get("huisletter") or ""
@@ -822,6 +841,7 @@ def adressen_van_vlak(vlak: dict, vak: dict) -> list[dict]:
             "lon": round(lon, 6),
             "gemeente": props.get("bronhouder_naam") or "",
             "woonplaats": props.get("woonplaats_naam") or "",
+            **bag_gegevens(props),
         })
     return gevonden
 
@@ -865,6 +885,7 @@ def _bag_vbo_item(props: dict, x: float, y: float) -> dict | None:
         "lon": round(lon, 6),
         "gemeente": props.get("bronhouder_naam") or "",
         "woonplaats": props.get("woonplaats_naam") or "",
+        **bag_gegevens(props),
     }
 
 
@@ -959,6 +980,7 @@ def adressen(vlak_lijst: list[dict], vak: dict, gekozen: list[str]) -> tuple[lis
                 if bestaand:
                     if item["bestemming"] not in bestaand["bestemming"]:
                         bestaand["bestemming"] += ", " + item["bestemming"]
+                    vul_bag(bestaand, item)
                     continue
                 if len(resultaten) >= MAX_MATCHES:
                     afgekapt = True
@@ -970,6 +992,7 @@ def adressen(vlak_lijst: list[dict], vak: dict, gekozen: list[str]) -> tuple[lis
             if bestaand:
                 if item["bestemming"] not in bestaand["bestemming"]:
                     bestaand["bestemming"] += ", " + item["bestemming"]
+                vul_bag(bestaand, item)
                 continue
             if len(resultaten) >= MAX_MATCHES:
                 afgekapt = True
