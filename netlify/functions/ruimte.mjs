@@ -107,9 +107,10 @@ function planScore(planId, code) {
 
 async function plannenInVak(vak) {
   const ids = [];
-  for (let page = 1; page <= 6; page += 1) {
+  const paginas = vak.licht ? 1 : 6;
+  for (let page = 1; page <= paginas; page += 1) {
     const query = new URLSearchParams({ page: String(page), pageSize: "50" });
-    const [status, data] = await call(`${BASE}/plannen/_zoek?${query}`, { method: "POST", payload: geoBody(vak), timeout: 10000 });
+    const [status, data] = await call(`${BASE}/plannen/_zoek?${query}`, { method: "POST", payload: geoBody(vak), timeout: vak.licht ? 6000 : 10000 });
     if (status !== 200) break;
     const batch = embedded(data, "plannen");
     if (!batch.length) break;
@@ -126,15 +127,16 @@ async function plannenInVak(vak) {
   ids.sort((a, b) => planScore(b, code) - planScore(a, code) || a.localeCompare(b));
   const kern = ids.filter((planId) => planScore(planId, code) >= 140);
   const rest = ids.filter((planId) => !kern.includes(planId));
-  return [...kern, ...rest].slice(0, MAX_PLANNEN);
+  return [...kern, ...rest].slice(0, vak.licht ? 8 : MAX_PLANNEN);
 }
 
 async function objecten(planId, collectie, vak) {
   const items = [];
-  for (let page = 1; page <= MAX_PAGINAS; page += 1) {
+  const paginas = vak.licht ? 2 : MAX_PAGINAS;
+  for (let page = 1; page <= paginas; page += 1) {
     const query = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE), expand: "geometrie" });
     const url = `${BASE}/plannen/${encodeURIComponent(planId)}/${collectie}/_zoek?${query}`;
-    const [status, data] = await call(url, { method: "POST", payload: geoBody(vak), timeout: 10000 });
+    const [status, data] = await call(url, { method: "POST", payload: geoBody(vak), timeout: vak.licht ? 6000 : 10000 });
     if (status !== 200) break;
     const batch = embedded(data, collectie, "functieaanduidingen", "functieaanduiding");
     if (!batch.length) break;

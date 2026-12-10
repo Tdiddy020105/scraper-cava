@@ -244,7 +244,7 @@
         </section>
         <div class="grid">
           <label class="suggest">Gemeente
-            <input id="gemeente" name="gemeente" placeholder="Amsterdam" autocomplete="off">
+            <input id="gemeente" name="gemeente" autocomplete="off" spellcheck="false">
             <ul id="suggesties" hidden></ul>
           </label>
           <label>Provincie
@@ -286,7 +286,7 @@
           </label>
           <button class="primary" type="submit">Zoek</button>
         </div>
-        <p class="hint">Zuid-Gelderland en Zuid-Utrecht zijn een eigen gemeentelijst, geen officiële regio. Minimale m² is een schatting: adressen zonder oppervlakte blijven staan. Kale recreatie en dierenpensions blijven buiten de lijst.</p>
+        <p class="hint">Vul één gebied in. Een plaats gaat voor de gemeente en de provincie. Een grote straal zoekt de website in stukken. Minimale m² is een schatting: adressen zonder oppervlakte blijven staan.</p>
       </div>
     </form>
     <div class="statusregel">
@@ -312,6 +312,7 @@
     let timer;
     let verzoek = 0;
     let zichtbareAdressen = [];
+    let verzameld = null;
     let gebruikOpslag = {};
     try {
       gebruikOpslag = JSON.parse(localStorage.getItem("scraper-gebruik") || "{}") || {};
@@ -392,6 +393,7 @@
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       suggesties.hidden = true;
+      verzameld = null;
       pagina = 1;
       zoek({ invouwen: true });
     });
@@ -415,12 +417,19 @@
       })[char]);
     }
 
+    function publiekFout() {
+      const lokaal = location.hostname === "127.0.0.1" || location.hostname === "localhost";
+      return lokaal
+        ? "De zoekserver antwoordt niet. Open http://127.0.0.1:8765 terwijl python server.py draait."
+        : "Deze zoekactie duurde te lang. Probeer het nog eens, of kies een kleinere straal.";
+    }
+
     async function leesJson(response) {
       const tekst = await response.text();
       try {
         return JSON.parse(tekst);
       } catch (error) {
-        throw new Error("De zoekserver antwoordt niet. Open http://127.0.0.1:8765 terwijl python server.py draait.");
+        throw new Error(publiekFout());
       }
     }
 
@@ -429,6 +438,123 @@
       kopieerLijst.hidden = true;
       lijst.innerHTML = "";
       pager.innerHTML = "";
+    }
+
+    function zoekSleutel() {
+      const query = params();
+      query.delete("page");
+      return query.toString();
+    }
+
+    function sorteerLokaal(items) {
+      const volgorde = veld("volgorde") || "adres";
+      const lijst = [...items];
+      const adres = (item) => String(item.adres || "");
+      if (volgorde === "adres-desc") lijst.sort((a, b) => adres(b).localeCompare(adres(a), "nl"));
+      else if (volgorde === "woonplaats") lijst.sort((a, b) => String(a.woonplaats || a.gemeente || "").localeCompare(String(b.woonplaats || b.gemeente || ""), "nl") || adres(a).localeCompare(adres(b), "nl"));
+      else if (volgorde === "bestemming") lijst.sort((a, b) => String(a.bestemming || "").localeCompare(String(b.bestemming || ""), "nl") || adres(a).localeCompare(adres(b), "nl"));
+      else if (volgorde === "oppervlakte") {
+        lijst.sort((a, b) => Number(a.oppervlakte == null) - Number(b.oppervlakte == null) || (Number(b.oppervlakte) || 0) - (Number(a.oppervlakte) || 0) || adres(a).localeCompare(adres(b), "nl"));
+      } else lijst.sort((a, b) => adres(a).localeCompare(adres(b), "nl"));
+      return lijst;
+    }
+
+    function paginaUitVerzameld() {
+      const per = 50;
+      const start = (pagina - 1) * per;
+      return {
+        totaal: verzameld.items.length,
+        perPagina: per,
+        pagina,
+        gebied: verzameld.gebied,
+        bron: verzameld.bron,
+        afgekapt: verzameld.afgekapt,
+        mislukt: verzameld.mislukt,
+        geenVlak: verzameld.items.length === 0 && verzameld.geenVlak,
+        resultaten: verzameld.items.slice(start, start + per),
+      };
+    }
+
+    async function vulDelen(huidig) {
+      status.textContent = "Gebied opdelen…";
+      const overzichtQuery = params();
+      overzichtQuery.set("overzicht", "1");
+      overzichtQuery.delete("page");
+      let overzicht;
+      try {
+        overzicht = await leesJson(await fetch("/api/panden?" + overzichtQuery.toString(), { signal: AbortSignal.timeout(20000) }));
+      } catch (error) {
+        status.innerHTML = `<span class="fout">${escapeHtml(publiekFout())}</span>`;
+        return;
+      }
+      if (huidig !== verzoek) return;
+      if (overzicht.fout) {
+        status.innerHTML = `<span class="fout">${escapeHtml(overzicht.fout)}</span>`;
+        return;
+      }
+      const delen = overzicht.delen?.length ? overzicht.delen : [{}];
+      const items = new Map();
+      let mislukt = 0;
+      let bron = "";
+      let afgekapt = false;
+      let geenVlak = true;
+      let klaar = 0;
+      let cursor = 0;
+      async function worker() {
+        while (cursor < delen.length) {
+          if (huidig !== verzoek) return;
+          const cel = delen[cursor];
+          cursor += 1;
+          const query = params();
+          query.set("deel", "1");
+          query.set("perPagina", "200");
+          query.delete("page");
+          if (delen.length > 1 && cel.minx != null) {
+            query.set("minx", String(cel.minx));
+            query.set("miny", String(cel.miny));
+            query.set("maxx", String(cel.maxx));
+            query.set("maxy", String(cel.maxy));
+          }
+          let data = null;
+          for (let poging = 0; poging < 2 && !data; poging += 1) {
+            try {
+              data = await leesJson(await fetch("/api/panden?" + query.toString(), { signal: AbortSignal.timeout(28000) }));
+              if (data.fout) data = null;
+            } catch (error) {
+              data = null;
+            }
+          }
+          klaar += 1;
+          if (huidig === verzoek) status.textContent = `Deel ${klaar} van ${delen.length}…`;
+          if (!data) {
+            mislukt += 1;
+            continue;
+          }
+          if (data.bron) bron = data.bron;
+          if (data.afgekapt) afgekapt = true;
+          if ((data.resultaten || []).length) geenVlak = false;
+          for (const item of data.resultaten || []) {
+            const bestaand = items.get(item.adres);
+            if (!bestaand) items.set(item.adres, item);
+            else if (item.bestemming && !String(bestaand.bestemming || "").includes(item.bestemming)) bestaand.bestemming += `, ${item.bestemming}`;
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(3, delen.length) }, () => worker()));
+      if (huidig !== verzoek) return;
+      if (!items.size && mislukt) {
+        status.innerHTML = `<span class="fout">${escapeHtml(publiekFout())}</span>`;
+        return;
+      }
+      verzameld = {
+        sleutel: zoekSleutel(),
+        items: sorteerLokaal([...items.values()]),
+        gebied: overzicht.gebied || "",
+        bron,
+        afgekapt: afgekapt || mislukt > 0,
+        geenVlak,
+        mislukt,
+      };
     }
 
     async function zoek({ invouwen = false } = {}) {
@@ -443,17 +569,25 @@
         leegmaken();
         return;
       }
+      const lokaal = location.hostname === "127.0.0.1" || location.hostname === "localhost";
       const huidig = ++verzoek;
       status.textContent = "Adressen opzoeken…";
       leegmaken();
       let data;
       try {
-        const response = await fetch("/api/panden?" + params().toString());
-        if (huidig !== verzoek) return;
-        data = await leesJson(response);
+        if (!lokaal) {
+          if (!verzameld || verzameld.sleutel !== zoekSleutel()) await vulDelen(huidig);
+          if (huidig !== verzoek || !verzameld) return;
+          data = paginaUitVerzameld();
+        } else {
+          const response = await fetch("/api/panden?" + params().toString(), { signal: AbortSignal.timeout(120000) });
+          if (huidig !== verzoek) return;
+          data = await leesJson(response);
+        }
       } catch (error) {
         if (huidig !== verzoek) return;
-        status.innerHTML = `<span class="fout">${escapeHtml(error.message || "Zoeken is mislukt.")}</span>`;
+        const afgebroken = error.name === "TimeoutError" || error.name === "AbortError";
+        status.innerHTML = `<span class="fout">${escapeHtml(afgebroken ? publiekFout() : (error.message || "Zoeken is mislukt."))}</span>`;
         return;
       }
       if (huidig !== verzoek) return;
@@ -469,6 +603,7 @@
       if (paginaAantal > 1) delen.push(`pagina ${data.pagina || pagina} van ${paginaAantal}`);
       if (data.bron) delen.push(data.bron);
       if (data.afgekapt) delen.push(data.totaal >= 400 ? "De lijst is afgekapt op 400 adressen." : "Er zijn meer plannen of vlakken dan deze lijst heeft doorzocht.");
+      if (data.mislukt) delen.push(`${data.mislukt} ${data.mislukt === 1 ? "deel is" : "delen zijn"} overgeslagen.`);
       status.textContent = delen.join(" · ");
       if (invouwen && smal.matches) zetFilters(false);
       if (data.resultaten.length === 0) {
@@ -504,8 +639,8 @@
             ${feiten.map((feit) => `<span>${escapeHtml(feit)}</span>`).join("")}
           </div>
           <h2>${escapeHtml(item.adres)}</h2>
-          <p class="hint">${escapeHtml(item.planregel || "Geen planregel opgehaald.")}</p>
-          <p class="hint">${escapeHtml(item.besluitTekst || "Geen digitaal besluit gevonden. Archiefonderzoek nodig.")}</p>
+          ${item.planregel ? `<p class="hint">${escapeHtml(item.planregel)}</p>` : ""}
+          ${item.besluitTekst ? `<p class="hint">${escapeHtml(item.besluitTekst)}</p>` : ""}
           ${besluiten ? `<div class="acties">${besluiten}</div>` : ""}
           <label class="hint">Gebruik
             <select data-gebruik="${escapeHtml(item.adres)}">
@@ -548,11 +683,15 @@
     kopieerLijst.addEventListener("click", async () => {
       kopieerLijst.textContent = "Bezig…";
       try {
-        const query = params();
-        query.set("page", "1");
-        query.set("perPagina", "200");
-        const data = await leesJson(await fetch("/api/panden?" + query.toString()));
-        const tekst = (data.resultaten || []).map((item) => item.adres).filter(Boolean).join("\n");
+        const tekst = verzameld
+          ? verzameld.items.map((item) => item.adres).filter(Boolean).join("\n")
+          : await (async () => {
+            const query = params();
+            query.set("page", "1");
+            query.set("perPagina", "200");
+            const data = await leesJson(await fetch("/api/panden?" + query.toString()));
+            return (data.resultaten || []).map((item) => item.adres).filter(Boolean).join("\n");
+          })();
         await navigator.clipboard.writeText(tekst || zichtbareAdressen.join("\n"));
         kopieerLijst.textContent = "Gekopieerd";
       } catch (error) {

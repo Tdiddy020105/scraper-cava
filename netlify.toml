@@ -4,3 +4,6 @@
 [functions]
   directory = "netlify/functions"
   included_files = ["netlify/functions/plannen-index.json"]
+
+[functions.api]
+  timeout = 26

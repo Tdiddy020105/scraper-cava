@@ -178,7 +178,7 @@ async function haalGeometrie(gid) {
   return ringenUitGeo(data.geometry || {});
 }
 
-async function vlakkenUitAnnotaties(data, woorden, planUriId) {
+async function vlakkenUitAnnotaties(data, woorden, planUriId, limiet = MAX_GEOS) {
   const acts = data.activiteiten || [];
   const gebieden = data.gebiedsaanwijzingen || [];
   const regels = data.regelsVoorIedereen || [];
@@ -227,8 +227,8 @@ async function vlakkenUitAnnotaties(data, woorden, planUriId) {
   }
   meta.alleen_ambtsgebied = Boolean(ambts) && geoNamen.size === 0;
   const ids = [...geoNamen.keys()];
-  const afgekapt = ids.length > MAX_GEOS;
-  const gekozenIds = spreidIds(ids, MAX_GEOS);
+  const afgekapt = ids.length > limiet;
+  const gekozenIds = spreidIds(ids, limiet);
   const resultaten = await Promise.all(gekozenIds.map(async (gid) => {
     const rings = await haalGeometrie(gid);
     if (!rings.length) return null;
@@ -244,9 +244,9 @@ export async function vlakken(vak, gekozen) {
   if (vak.provincie) return [null, { reden: "provincie" }];
   const uri = await planUri(vak);
   if (!uri) return [null, { reden: "geen_plan" }];
-  const [status, data] = await call(`${PRESENT}/regelingen/${uri}/regeltekstannotaties`, { timeout: 9000 });
+  const [status, data] = await call(`${PRESENT}/regelingen/${uri}/regeltekstannotaties`, { timeout: vak.licht ? 6000 : 9000 });
   if (status === 401 || status === 403) return [null, { fout: "De DSO-sleutel wordt geweigerd." }];
   if (status !== 200 || !data || typeof data !== "object") return [null, { reden: "annotaties", status }];
   const woorden = zoekwoorden(gekozen).map((woord) => woord.toLowerCase());
-  return vlakkenUitAnnotaties(data, woorden, uri);
+  return vlakkenUitAnnotaties(data, woorden, uri, vak.licht ? 12 : MAX_GEOS);
 }

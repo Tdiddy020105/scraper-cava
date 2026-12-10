@@ -44,6 +44,10 @@ const VOORGANGER = {
 };
 const provincieCache = new Map();
 const PAGE_SIZE = 50;
+
+function gehost() {
+  return process.env.NETLIFY === "true" || Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME);
+}
 const MAX_MATCHES = 1000;
 const ORIGIN_X = -285401.92;
 const ORIGIN_Y = 903401.92;
@@ -69,11 +73,15 @@ function plannenUitIndex(code, gekozen) {
 }
 
 async function fetchBytes(url, timeout = 25000) {
-  const response = await fetch(url, {
-    headers: { "User-Agent": USER_AGENT, Accept: "*/*" },
-    signal: AbortSignal.timeout(timeout),
-  });
-  return [response.status, new Uint8Array(await response.arrayBuffer())];
+  try {
+    const response = await fetch(url, {
+      headers: { "User-Agent": USER_AGENT, Accept: "*/*" },
+      signal: AbortSignal.timeout(timeout),
+    });
+    return [response.status, new Uint8Array(await response.arrayBuffer())];
+  } catch {
+    return [0, new Uint8Array()];
+  }
 }
 
 async function fetchJson(url, timeout = 25000) {
@@ -162,6 +170,64 @@ async function gebied(params) {
   if (REGIOS[provincie]) return regioVak(provincie);
   if (provincie) return provincieVak(provincie);
   return [null, "Kies een plaats, een gemeente of een provincie."];
+}
+
+function snijVak(vak, params) {
+  const minx = Number(params.minx);
+  const miny = Number(params.miny);
+  const maxx = Number(params.maxx);
+  const maxy = Number(params.maxy);
+  if (![minx, miny, maxx, maxy].every(Number.isFinite)) return vak;
+  return {
+    ...vak,
+    minx: Math.max(vak.minx, minx),
+    miny: Math.max(vak.miny, miny),
+    maxx: Math.min(vak.maxx, maxx),
+    maxy: Math.min(vak.maxy, maxy),
+    licht: true,
+  };
+}
+
+function cellenVan(vak, stap) {
+  const lijst = [];
+  for (let x = vak.minx; x < vak.maxx - 1; x += stap) {
+    for (let y = vak.miny; y < vak.maxy - 1; y += stap) {
+      const cel = {
+        minx: x,
+        miny: y,
+        maxx: Math.min(x + stap, vak.maxx),
+        maxy: Math.min(y + stap, vak.maxy),
+      };
+      if (vak.cx != null && vak.straal) {
+        const nx = Math.max(cel.minx, Math.min(vak.cx, cel.maxx));
+        const ny = Math.max(cel.miny, Math.min(vak.cy, cel.maxy));
+        if ((nx - vak.cx) ** 2 + (ny - vak.cy) ** 2 > vak.straal ** 2) continue;
+      }
+      lijst.push({
+        minx: Math.round(cel.minx),
+        miny: Math.round(cel.miny),
+        maxx: Math.round(cel.maxx),
+        maxy: Math.round(cel.maxy),
+      });
+    }
+  }
+  return lijst;
+}
+
+function deelVakken(vak, stap = 5000) {
+  let maat = stap;
+  let lijst = cellenVan(vak, maat);
+  while (lijst.length > 120 && maat < 15000) {
+    maat += 2500;
+    lijst = cellenVan(vak, maat);
+  }
+  if (lijst.length) return lijst;
+  return [{
+    minx: Math.round(vak.minx),
+    miny: Math.round(vak.miny),
+    maxx: Math.round(vak.maxx),
+    maxy: Math.round(vak.maxy),
+  }];
 }
 
 function uitersten(coordinates) {
@@ -797,8 +863,9 @@ async function bagVboPaginas(startUrl, vak, alleenLogiesTekst) {
   if (vak.gemeente) gemeenten.add(String(vak.gemeente).trim().toLowerCase());
   const gevonden = [];
   let url = startUrl;
-  for (let page = 0; page < 8; page += 1) {
-    const [status, data] = await fetchJson(url, 20000);
+  const paginas = vak.licht ? 2 : 8;
+  for (let page = 0; page < paginas; page += 1) {
+    const [status, data] = await fetchJson(url, vak.licht ? 6000 : 20000);
     if (status !== 200 || !data) break;
     for (const feature of data.features || []) {
       const props = feature.properties || {};
@@ -849,10 +916,12 @@ async function bagLogiesAdressen(vak) {
   }), vak, false)) {
     resultaten.set(item.adres, item);
   }
+  if (vak.licht) return [...resultaten.values()];
   const breedte = Math.max(vak.maxx - vak.minx, 1);
   const hoogte = Math.max(vak.maxy - vak.miny, 1);
-  const kolommen = Math.min(8, Math.max(1, Math.ceil(breedte / 2000)));
-  const rijen = Math.min(8, Math.max(1, Math.ceil(hoogte / 2000)));
+  const maxAs = gehost() ? 2 : 8;
+  const kolommen = Math.min(maxAs, Math.max(1, Math.ceil(breedte / 2000)));
+  const rijen = Math.min(maxAs, Math.max(1, Math.ceil(hoogte / 2000)));
   const vakken = [];
   for (let kolom = 0; kolom < kolommen; kolom += 1) {
     for (let rij = 0; rij < rijen; rij += 1) {
@@ -1055,20 +1124,21 @@ async function bekendmakingenBij(adres) {
   }
 }
 
-async function verrijkPagina(resultaten, gekozen) {
+async function verrijkPagina(resultaten, gekozen, limiet = 8) {
   const woorden = zoekwoorden(gekozen);
   const plannen = new Map();
-  for (const item of resultaten.slice(0, 8)) {
+  const planLimiet = Math.min(3, limiet);
+  for (const item of resultaten.slice(0, limiet)) {
     const planId = String(item.plan || "");
-    if (planId.startsWith("NL.IMRO.") && !plannen.has(planId) && plannen.size < 3) {
+    if (planId.startsWith("NL.IMRO.") && !plannen.has(planId) && plannen.size < planLimiet) {
       plannen.set(planId, await planregel(planId, woorden));
     }
   }
   const kopieen = resultaten.map((item) => ({ ...item, planregel: plannen.get(String(item.plan || "")) || "" }));
-  const eerste = await Promise.all(kopieen.slice(0, 8).map((item) => bekendmakingenBij(item.adres)));
+  const eerste = await Promise.all(kopieen.slice(0, limiet).map((item) => bekendmakingenBij(item.adres)));
   return kopieen.map((item, index) => {
     if (index >= eerste.length) {
-      return { ...item, besluiten: [], besluitTekst: "Bekendmakingen staan als link. Op deze pagina zijn de eerste 8 adressen nagezocht." };
+      return { ...item, besluiten: [], besluitTekst: `Bekendmakingen staan als link. Op deze pagina zijn de eerste ${limiet} adressen nagezocht.` };
     }
     return { ...item, ...eerste[index] };
   });
@@ -1080,8 +1150,17 @@ export async function zoek(params) {
   const page = Math.max(1, Number.parseInt(params.page || "1", 10) || 1);
   let pageSize = Number.parseInt(params.perPagina || String(PAGE_SIZE), 10) || PAGE_SIZE;
   pageSize = Math.max(10, Math.min(200, pageSize));
-  const [vak, fout] = await gebied(params);
+  if (params.deel === "1") pageSize = 200;
+  const [basis, fout] = await gebied(params);
   if (fout) return { fout };
+  if (params.overzicht === "1") {
+    const delen = deelVakken(basis, 5000);
+    return { gebied: basis.label, delen, aantalDelen: delen.length };
+  }
+  const vak = params.minx ? snijVak(basis, params) : basis;
+  if (vak.minx >= vak.maxx || vak.miny >= vak.maxy) {
+    return { totaal: 0, pagina: page, perPagina: pageSize, gebied: vak.label, resultaten: [], afgekapt: false };
+  }
   const sleutel = JSON.stringify({
     vak: Object.fromEntries(Object.entries(vak).map(([key, value]) => [key, typeof value === "number" ? Math.round(value * 10) / 10 : value])),
     termen: gekozen,
@@ -1093,21 +1172,18 @@ export async function zoek(params) {
   let bundel = gecached && nu - gecached[0] < 600000 ? gecached[1] : null;
   if (!bundel) {
     try {
+      const zwaar = !vak.licht;
+      const [loketKant, rpKant] = await Promise.all([
+        zwaar && heeftSleutel() && !vak.provincie ? loketVlakken(vak, gekozen) : [null, {}],
+        zwaar && heeftRpSleutel() && !vak.provincie ? ruimteVlakken(vak, gekozen) : [null, {}],
+      ]);
       let loketLijst = [];
-      let loketMeta = {};
-      if (heeftSleutel() && !vak.provincie) {
-        const [gevonden, meta] = await loketVlakken(vak, gekozen);
-        loketMeta = meta || {};
-        if (loketMeta.fout) return { fout: loketMeta.fout };
-        if (gevonden) loketLijst = gevonden.filter((vlak) => overlapt(vlak, vak));
-      }
+      const loketMeta = loketKant[1] || {};
+      if (loketMeta.fout) return { fout: loketMeta.fout };
+      if (loketKant[0]) loketLijst = loketKant[0].filter((vlak) => overlapt(vlak, vak));
       let rpLijst = [];
-      let rpMeta = {};
-      if (heeftRpSleutel() && !vak.provincie) {
-        const [gevondenRp, metaRp] = await ruimteVlakken(vak, gekozen);
-        rpMeta = metaRp || {};
-        if (gevondenRp) rpLijst = gevondenRp.filter((vlak) => overlapt(vlak, vak));
-      }
+      const rpMeta = rpKant[1] || {};
+      if (rpKant[0]) rpLijst = rpKant[0].filter((vlak) => overlapt(vlak, vak));
       let uitIndex;
       let planIds;
       let meer = false;
@@ -1116,7 +1192,7 @@ export async function zoek(params) {
         planIds = uitIndex;
       } else {
         uitIndex = plannenUitIndex(vak.code || "", gekozen);
-        planIds = [...new Set([...uitIndex, ...await plannen(vak)])];
+        planIds = [...new Set([...uitIndex, ...await plannen(vak, vak.licht ? 2 : 0)])];
       }
       let imroLijst = [...rpLijst];
       const tegels = (await vlakken(planIds, vak, gekozen, new Set(uitIndex))).filter((vlak) => overlapt(vlak, vak));
@@ -1168,7 +1244,7 @@ export async function zoek(params) {
     totaal: matches.length,
     pagina: page,
     perPagina: pageSize,
-    afgekapt: bundel.afgekapt,
+    afgekapt: bundel.afgekapt || (params.deel === "1" && matches.length > pageSize),
     gebied: vak.label,
     bestemming: gekozen,
     volgorde,
@@ -1176,8 +1252,8 @@ export async function zoek(params) {
     geenVlak: bundel.geenVlak ?? geenVlak(vak, gekozen),
     bron: bundel.bron || "Vastgesteld bestemmingsplan via PDOK. Adressen uit de BAG.",
     activiteiten: bundel.loket?.activiteiten || [],
-    resultaten: pageSize <= PAGE_SIZE
-      ? await verrijkPagina(matches.slice(start, start + pageSize), gekozen)
-      : matches.slice(start, start + pageSize).map((item) => ({ ...item, planregel: "", besluiten: [], besluitTekst: "" })),
+    resultaten: params.deel === "1" || pageSize > PAGE_SIZE || (gehost() && Date.now() - nu > 12000)
+      ? matches.slice(start, start + pageSize).map((item) => ({ ...item, planregel: "", besluiten: [], besluitTekst: "" }))
+      : await verrijkPagina(matches.slice(start, start + pageSize), gekozen, gehost() ? 3 : 8),
   };
 }
